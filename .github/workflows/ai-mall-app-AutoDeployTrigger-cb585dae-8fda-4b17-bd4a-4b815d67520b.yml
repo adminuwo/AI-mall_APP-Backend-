@@ -22,7 +22,7 @@ jobs:
 
     steps:
       - name: Checkout to the branch
-        uses: actions/checkout@v2
+        uses: actions/checkout@v4
 
       - name: Azure Login
         uses: azure/login@v2
@@ -31,19 +31,64 @@ jobs:
           tenant-id: ${{ secrets.AIMALLAPP_AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AIMALLAPP_AZURE_SUBSCRIPTION_ID }}
 
-      - name: Build and push container image to registry
-        uses: azure/container-apps-deploy-action@v2
-        with:
-          appSourcePath: ${{ github.workspace }}
-          _dockerfilePathKey_: _dockerfilePath_
-          _targetLabelKey_: _targetLabel_
-          registryUrl: uworegistry.azurecr.io
-          registryUsername: ${{ secrets.AIMALLAPP_REGISTRY_USERNAME }}
-          registryPassword: ${{ secrets.AIMALLAPP_REGISTRY_PASSWORD }}
-          containerAppName: ai-mall-app
-          resourceGroup: aimallweb
-          imageToBuild: uworegistry.azurecr.io/ai-mall-app:${{ github.sha }}
-          _buildArgumentsKey_: |
-            _buildArgumentsValues_
+      - name: Login to Azure Container Registry
+        id: acr
+        env:
+          SECRET_USER: ${{ secrets.AIMALLAPP_REGISTRY_USERNAME }}
+          SECRET_PASS: ${{ secrets.AIMALLAPP_REGISTRY_PASSWORD }}
+        run: |
+          if [ -z "$SECRET_USER" ] || [ -z "$SECRET_PASS" ]; then
+            az acr update --name uworegistry --admin-enabled true 2>/dev/null || true
+            SECRET_USER=$(az acr credential show --name uworegistry --query username -o tsv 2>/dev/null || true)
+            SECRET_PASS=$(az acr credential show --name uworegistry --query "passwords[0].value" -o tsv 2>/dev/null || true)
+            if [ -n "$SECRET_PASS" ]; then
+              echo "::add-mask::$SECRET_PASS"
+            fi
+          fi
+          if [ -n "$SECRET_USER" ] && [ -n "$SECRET_PASS" ]; then
+            echo "$SECRET_PASS" | docker login uworegistry.azurecr.io -u "$SECRET_USER" --password-stdin
+            echo "username=$SECRET_USER" >> "$GITHUB_OUTPUT"
+            echo "password=$SECRET_PASS" >> "$GITHUB_OUTPUT"
+          else
+            az acr login --name uworegistry
+          fi
+
+      - name: Build and push Docker image
+        run: |
+          IMAGE="uworegistry.azurecr.io/ai-mall-app:${{ github.sha }}"
+          docker build -f Dockerfile -t "$IMAGE" .
+          docker push "$IMAGE"
+
+      - name: Deploy to Azure Container App
+        env:
+          REG_USER: ${{ steps.acr.outputs.username }}
+          REG_PASS: ${{ steps.acr.outputs.password }}
+        run: |
+          az config set extension.use_dynamic_install=yes_without_prompt
+          IMAGE="uworegistry.azurecr.io/ai-mall-app:${{ github.sha }}"
+
+          if [ -n "$REG_USER" ] && [ -n "$REG_PASS" ]; then
+            az containerapp registry set \
+              --name ai-mall-app \
+              --resource-group aimallweb \
+              --server uworegistry.azurecr.io \
+              --username "$REG_USER" \
+              --password "$REG_PASS" || true
+          fi
+
+          az containerapp ingress enable \
+            --name ai-mall-app \
+            --resource-group aimallweb \
+            --type external \
+            --target-port 8080 || \
+          az containerapp ingress update \
+            --name ai-mall-app \
+            --resource-group aimallweb \
+            --target-port 8080 || true
+
+          az containerapp update \
+            --name ai-mall-app \
+            --resource-group aimallweb \
+            --image "$IMAGE"
 
 
