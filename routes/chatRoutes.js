@@ -453,8 +453,15 @@ ${isFirstMessage ? '' : PRO_TIP_RULE}`;
     console.log(`[VOICE ASSISTANT] Intent: ${userIntent}, Language: ${detectedLanguage}`);
 
     if (detectedMode !== 'FILE_CONVERSION') {
-      const languageDirective =
-        detectedLanguage === 'Hinglish'
+      const explicitLang = typeof language === 'string' ? language.trim() : '';
+      const hasExplicitNonEnglishLang =
+        Boolean(explicitLang) &&
+        explicitLang.toLowerCase() !== 'english' &&
+        explicitLang.toLowerCase() !== 'auto-detect';
+
+      const languageDirective = hasExplicitNonEnglishLang
+        ? `STRICT RESPONSE LANGUAGE: The user's selected app language is ${explicitLang}. Write your ENTIRE response naturally in ${explicitLang}, unless the user explicitly asks to reply or translate into a different language.`
+        : detectedLanguage === 'Hinglish'
           ? `STRICT RESPONSE LANGUAGE: The user's message is in Roman Hinglish (Hindi written in English/Latin letters). Unless the user explicitly asks for another script/language, write your ENTIRE response in natural Roman Hinglish using English/Latin letters only (do NOT write the reply in Devanagari हिंदी script).`
           : detectedLanguage === 'Hindi'
             ? `STRICT RESPONSE LANGUAGE: The user's message is in Hindi (Devanagari). Unless the user explicitly asks for another language, write your ENTIRE response in natural Hindi (Devanagari script).`

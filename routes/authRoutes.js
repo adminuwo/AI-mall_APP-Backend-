@@ -4,7 +4,13 @@ import UserModel from "../models/User.js";
 import generateTokenAndSetCookies from "../utils/generateTokenAndSetCookies.js";
 import { generateOTP } from "../utils/verifiacitonCode.js";
 import { sendVerificationEmail, sendResetPasswordEmail, sendResetPasswordOTPEmail, sendPasswordResetSuccessEmail, welcomeEmail } from "../utils/Email.js";
-import { recordDeviceAndNotify } from "../utils/deviceTracking.js";
+import {
+  buildActiveSessionsList,
+  extractDeviceInfo,
+  markDeviceLoggedOut,
+  recordDeviceAndNotify,
+  touchActiveDevice,
+} from "../utils/deviceTracking.js";
 import crypto from "crypto";
 import { OAuth2Client } from "google-auth-library";
 import axios from "axios";
@@ -377,10 +383,74 @@ router.get("/me", verifyToken, async (req, res) => {
       return res.status(404).json({ error: "User not found" });
     }
     await recordDeviceAndNotify(user, req, { onlyIfNewDevice: true });
+    await touchActiveDevice(user, req);
     res.status(200).json(user);
   } catch (err) {
     console.error("Session Verification Error:", err);
     res.status(500).json({ error: "Server error during session verification" });
+  }
+});
+
+// ====================== ACTIVE SESSIONS =======================
+router.get("/sessions", verifyToken, async (req, res) => {
+  try {
+    const user = await UserModel.findById(req.user.id).select("-password");
+    if (!user) {
+      return res.status(404).json({ error: "User not found" });
+    }
+    const info = await touchActiveDevice(user, req);
+    const currentFingerprint = info?.fingerprint || "";
+    const sessions = buildActiveSessionsList(user, currentFingerprint);
+    res.status(200).json({ sessions, currentFingerprint });
+  } catch (err) {
+    console.error("Fetch Active Sessions Error:", err);
+    res.status(500).json({ error: "Failed to load active sessions" });
+  }
+});
+
+router.post("/logout", verifyToken, async (req, res) => {
+  try {
+    const user = await UserModel.findById(req.user.id);
+    const fp =
+      String(req.body?.fingerprint || req.headers["x-device-fingerprint"] || "").trim() ||
+      extractDeviceInfo(req).fingerprint;
+
+    if (user && fp) {
+      await markDeviceLoggedOut(user, fp);
+    }
+
+    res.clearCookie("token", {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === "production",
+      sameSite: "lax",
+    });
+
+    return res.status(200).json({ success: true, message: "Logged out successfully" });
+  } catch (err) {
+    console.error("Logout Error:", err);
+    return res.status(500).json({ error: "Failed to log out" });
+  }
+});
+
+router.delete("/sessions/:fingerprint", verifyToken, async (req, res) => {
+  try {
+    const targetFp = decodeURIComponent(String(req.params.fingerprint || "")).trim();
+    if (!targetFp) {
+      return res.status(400).json({ error: "Device fingerprint is required" });
+    }
+
+    const user = await UserModel.findById(req.user.id).select("-password");
+    if (!user) {
+      return res.status(404).json({ error: "User not found" });
+    }
+
+    await markDeviceLoggedOut(user, targetFp);
+    const currentFingerprint = extractDeviceInfo(req).fingerprint;
+    const sessions = buildActiveSessionsList(user, currentFingerprint);
+    return res.status(200).json({ success: true, sessions, currentFingerprint });
+  } catch (err) {
+    console.error("Revoke Session Error:", err);
+    return res.status(500).json({ error: "Failed to revoke device session" });
   }
 });
 

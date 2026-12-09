@@ -53,6 +53,19 @@ export const verifyToken = async (req, res, next) => {
             return res.status(401).json({ message: "User not found" });
         }
 
+        // Reject tokens belonging to a device session that was explicitly logged out
+        const reqFingerprint = String(req.headers["x-device-fingerprint"] || "").trim();
+        if (reqFingerprint && Array.isArray(user.knownDevices)) {
+            const deviceEntry = user.knownDevices.find((d) => d.fingerprint === reqFingerprint);
+            if (deviceEntry && deviceEntry.isActive === false) {
+                const revokedAt = new Date(deviceEntry.loggedOutAt || deviceEntry.lastSeen || 0).getTime();
+                const tokenIssuedAt = typeof decoded.iat === "number" ? decoded.iat * 1000 : 0;
+                if (!tokenIssuedAt || tokenIssuedAt <= revokedAt) {
+                    return res.status(401).json({ message: "Session has been logged out on this device." });
+                }
+            }
+        }
+
         // Merge decoded user with fresh DB data (DB takes precedence for role)
         req.user = { ...decoded, ...user.toObject(), role: user.role };
         console.log(`[AUTH DEBUG] Token verified for: ${req.user.email} (Role: ${req.user.role})`);

@@ -77,6 +77,8 @@ export async function recordDeviceAndNotify(
     list[existingIdx].lastSeen = now;
     list[existingIdx].label = info.deviceLabel;
     list[existingIdx].ip = info.ip;
+    list[existingIdx].isActive = true;
+    list[existingIdx].loggedOutAt = undefined;
   } else {
     list.push({
       fingerprint: info.fingerprint,
@@ -84,6 +86,7 @@ export async function recordDeviceAndNotify(
       ip: info.ip,
       firstSeen: now,
       lastSeen: now,
+      isActive: true,
     });
     if (list.length > 20) {
       list.splice(0, list.length - 20);
@@ -91,6 +94,7 @@ export async function recordDeviceAndNotify(
   }
 
   user.knownDevices = list;
+  user.markModified("knownDevices");
   await user.save();
 
   if (isSignup) return;
@@ -104,5 +108,83 @@ export async function recordDeviceAndNotify(
       console.warn("[DeviceTrack] Login alert email failed:", err?.message || err)
     );
   }
+}
+
+/**
+ * Updates lastSeen (or registers an active session) for the current device
+ * without dispatching login notification emails.
+ */
+export async function touchActiveDevice(user, req) {
+  if (!user) return null;
+  const info = extractDeviceInfo(req);
+  const list = Array.isArray(user.knownDevices) ? user.knownDevices : [];
+  const existingIdx = list.findIndex((d) => d.fingerprint === info.fingerprint);
+  const now = new Date();
+
+  if (existingIdx >= 0) {
+    list[existingIdx].lastSeen = now;
+    list[existingIdx].label = info.deviceLabel;
+    list[existingIdx].ip = info.ip;
+    list[existingIdx].isActive = true;
+    list[existingIdx].loggedOutAt = undefined;
+  } else {
+    list.push({
+      fingerprint: info.fingerprint,
+      label: info.deviceLabel,
+      ip: info.ip,
+      firstSeen: now,
+      lastSeen: now,
+      isActive: true,
+    });
+    if (list.length > 20) {
+      list.splice(0, list.length - 20);
+    }
+  }
+
+  user.knownDevices = list;
+  user.markModified("knownDevices");
+  await user.save();
+  return info;
+}
+
+/**
+ * Marks a specific device fingerprint as logged out so it disappears from
+ * Active Sessions and its older JWTs are rejected by verifyToken.
+ */
+export async function markDeviceLoggedOut(user, fingerprint) {
+  if (!user || !fingerprint) return false;
+  const targetFp = String(fingerprint).trim();
+  const list = Array.isArray(user.knownDevices) ? user.knownDevices : [];
+  const existingIdx = list.findIndex((d) => d.fingerprint === targetFp);
+  if (existingIdx === -1) return false;
+
+  list[existingIdx].isActive = false;
+  list[existingIdx].loggedOutAt = new Date();
+  user.knownDevices = list;
+  user.markModified("knownDevices");
+  await user.save();
+  return true;
+}
+
+/**
+ * Formats active device sessions for display, placing the current device first.
+ */
+export function buildActiveSessionsList(user, currentFingerprint = "") {
+  const list = Array.isArray(user?.knownDevices) ? user.knownDevices : [];
+  return list
+    .filter((d) => d && d.isActive !== false)
+    .map((d) => ({
+      fingerprint: d.fingerprint,
+      label: d.label || "Unknown Device",
+      ip: d.ip || "",
+      firstSeen: d.firstSeen,
+      lastSeen: d.lastSeen,
+      isActive: true,
+      isCurrent: Boolean(currentFingerprint) && d.fingerprint === currentFingerprint,
+    }))
+    .sort((a, b) => {
+      if (a.isCurrent !== b.isCurrent) return a.isCurrent ? -1 : 1;
+      return new Date(b.lastSeen || 0).getTime() - new Date(a.lastSeen || 0).getTime();
+    });
 }
 

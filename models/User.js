@@ -113,7 +113,9 @@ const userSchema = new mongoose.Schema({
         label: { type: String, default: 'Unknown Device' },
         ip: { type: String, default: '' },
         firstSeen: { type: Date, default: Date.now },
-        lastSeen: { type: Date, default: Date.now }
+        lastSeen: { type: Date, default: Date.now },
+        isActive: { type: Boolean, default: true },
+        loggedOutAt: { type: Date }
     }],
     lastLogin: {
         type: Date
