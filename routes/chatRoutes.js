@@ -1164,8 +1164,8 @@ const escapeHtml = (str = '') =>
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
 
-// Public read-only view for a shared chat session
-router.get('/shared/:shareId', async (req, res) => {
+// Public landing / authenticated JSON access for a shared chat session
+router.get('/shared/:shareId', optionalVerifyToken, async (req, res) => {
   try {
     const { shareId } = req.params;
     if (mongoose.connection.readyState !== 1) {
@@ -1187,6 +1187,15 @@ router.get('/shared/:shareId', async (req, res) => {
         !req.headers.accept.includes('text/html'));
 
     if (wantsJson) {
+      if (!req.user?.id) {
+        return res.status(401).json({
+          requiresAuth: true,
+          shareId: session.shareId || shareId,
+          title: session.title || 'AISA™ Chat',
+          messageCount: (session.messages || []).length,
+          error: 'Please create an AISA™ account or sign in to view and continue this shared chat.',
+        });
+      }
       return res.json({
         sessionId: session.sessionId,
         shareId: session.shareId,
@@ -1195,19 +1204,12 @@ router.get('/shared/:shareId', async (req, res) => {
       });
     }
 
+    const resolvedShareId = encodeURIComponent(session.shareId || shareId);
     const title = escapeHtml(session.title || 'AISA™ Chat');
-    const itemsHtml = (session.messages || [])
-      .map((m) => {
-        const isUser = m.role === 'user';
-        const cleanText = escapeHtml(
-          String(m.content || '').replace(/\{\{UWO_PLATFORM:[^}]+\}\}/g, '').trim()
-        ).replace(/\n/g, '<br/>');
-        if (isUser) {
-          return `<div class="row user"><div class="user-bubble">${cleanText}</div></div>`;
-        }
-        return `<div class="row assistant"><div class="assistant-label">AISA™</div><div class="assistant-text">${cleanText}</div></div>`;
-      })
-      .join('');
+    const messageCount = (session.messages || []).length;
+    const signupDeepLink = `com.uwo.aisa://signup?shareId=${resolvedShareId}`;
+    const loginDeepLink = `com.uwo.aisa://login?shareId=${resolvedShareId}`;
+    const openAppDeepLink = `com.uwo.aisa://?shareId=${resolvedShareId}`;
 
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     return res.send(`<!doctype html>
@@ -1217,29 +1219,121 @@ router.get('/shared/:shareId', async (req, res) => {
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>${title} — AISA™</title>
   <style>
-    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #F5F2FF; color: #16142A; }
-    .wrap { max-width: 760px; margin: 0 auto; padding: 24px 16px 48px; }
-    .header { display: flex; justify-content: space-between; align-items: center; padding-bottom: 16px; border-bottom: 1px solid rgba(109,74,255,0.16); margin-bottom: 20px; }
-    .brand { font-weight: 800; color: #6D4AFF; font-size: 18px; }
-    .title { font-size: 16px; font-weight: 700; margin: 0 0 18px; color: #1E1B3A; }
-    .row { margin-bottom: 18px; display: flex; flex-direction: column; }
-    .row.user { align-items: flex-end; }
-    .user-bubble { background: #6D4AFF; color: #FFFFFF; padding: 11px 15px; border-radius: 18px 18px 4px 18px; max-width: 82%; line-height: 1.5; font-size: 15px; }
-    .assistant-label { font-size: 11px; font-weight: 700; color: #6D4AFF; margin-bottom: 4px; letter-spacing: 0.4px; }
-    .assistant-text { font-size: 15px; line-height: 1.6; color: #16142A; }
+    body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: linear-gradient(160deg, #F7F4FF 0%, #ECE5FF 55%, #E3DAFF 100%); color: #16142A; padding: 20px; box-sizing: border-box; }
+    .card { width: 100%; max-width: 440px; background: rgba(255,255,255,0.92); border: 1px solid rgba(120,105,190,0.2); border-radius: 24px; padding: 28px 22px; box-shadow: 0 18px 40px rgba(79,70,229,0.14); text-align: center; }
+    .badge { display: inline-block; padding: 6px 12px; border-radius: 999px; background: #E6DFFF; color: #4338CA; font-size: 11px; font-weight: 800; letter-spacing: 0.6px; margin-bottom: 14px; }
+    h1 { font-size: 20px; line-height: 1.35; margin: 0 0 8px; color: #12111A; }
+    .meta { font-size: 13px; font-weight: 600; color: #4338CA; margin: 0 0 14px; }
+    p { font-size: 14px; line-height: 1.55; color: #5C586B; margin: 0 0 22px; }
+    .btn { display: block; width: 100%; box-sizing: border-box; padding: 13px 16px; border-radius: 14px; font-size: 14.5px; font-weight: 700; text-decoration: none; margin-bottom: 10px; }
+    .btn-primary { background: linear-gradient(90deg, #4F46E5, #7C3AED); color: #FFFFFF; }
+    .btn-secondary { background: #F8F7FF; color: #4338CA; border: 1px solid rgba(120,105,190,0.25); }
+    .btn-subtle { background: transparent; color: #5C586B; font-size: 13px; margin-bottom: 4px; }
+    .store { margin-top: 10px; font-size: 12.5px; color: #6B7280; }
+    .store a { color: #4F46E5; font-weight: 700; text-decoration: none; }
   </style>
 </head>
 <body>
-  <div class="wrap">
-    <div class="header"><div class="brand">AISA™</div><div>Shared Conversation</div></div>
-    <h1 class="title">${title}</h1>
-    ${itemsHtml || '<p>No messages in this conversation.</p>'}
+  <div class="card">
+    <div class="badge">AISA™ SHARED CHAT</div>
+    <h1>${title}</h1>
+    <div class="meta">${messageCount} ${messageCount === 1 ? 'message' : 'messages'} in this conversation</div>
+    <p>Create an AISA™ account (or sign in) to access this shared conversation and continue chatting right inside it.</p>
+    <a class="btn btn-primary" href="${signupDeepLink}">Create AISA™ Account &amp; Continue</a>
+    <a class="btn btn-secondary" href="${loginDeepLink}">Already have an account? Log In</a>
+    <a class="btn btn-subtle" href="${openAppDeepLink}">Open directly in AISA™ App</a>
+    <div class="store">Don't have the app? <a href="https://play.google.com/store/apps/details?id=com.uwo.aisa">Get AISA™ on Google Play</a></div>
   </div>
 </body>
 </html>`);
   } catch (err) {
     console.error('[SHARE CHAT ERROR]', err);
     return res.status(500).json({ error: 'Failed to load shared chat' });
+  }
+});
+
+// Clone/open a shared chat into an authenticated user's own session so they can continue chatting in it
+router.post('/shared/:shareId/continue', verifyToken, async (req, res) => {
+  try {
+    const { shareId } = req.params;
+    const userId = req.user?.id;
+    if (!userId || !mongoose.Types.ObjectId.isValid(userId)) {
+      return res.status(401).json({ error: 'Create an AISA™ account or sign in to continue this chat.' });
+    }
+    if (mongoose.connection.readyState !== 1) {
+      return res.status(503).json({ error: 'Database unavailable' });
+    }
+
+    const sourceSession = await ChatSession.findOne({
+      $or: [{ shareId }, { sessionId: shareId, isShared: true }],
+    }).lean();
+
+    if (!sourceSession || !sourceSession.isShared) {
+      return res.status(404).json({ error: 'Shared chat session not found' });
+    }
+
+    // If the owner opens their own share link, return their original session directly
+    if (sourceSession.userId && sourceSession.userId.toString() === userId) {
+      return res.json({
+        success: true,
+        sessionId: sourceSession.sessionId,
+        title: sourceSession.title || 'AISA™ Chat',
+        messages: sourceSession.messages || [],
+        forked: false,
+      });
+    }
+
+    const canonicalShareId = sourceSession.shareId || shareId;
+    const existingFork = await ChatSession.findOne({
+      userId,
+      forkedFromShareId: canonicalShareId,
+    }).lean();
+
+    if (existingFork) {
+      return res.json({
+        success: true,
+        sessionId: existingFork.sessionId,
+        title: existingFork.title || 'AISA™ Chat',
+        messages: existingFork.messages || [],
+        forked: true,
+      });
+    }
+
+    const newSessionId = `sess_${crypto.randomBytes(8).toString('hex')}`;
+    const clonedMessages = (sourceSession.messages || [])
+      .filter((m) => m && m.content)
+      .map((m, idx) => ({
+        id: `shared_${Date.now()}_${idx}`,
+        role: m.role === 'assistant' || m.role === 'model' ? 'model' : 'user',
+        content: String(m.content),
+        timestamp: m.timestamp || Date.now(),
+        ...(Array.isArray(m.attachments) && m.attachments.length
+          ? { attachments: m.attachments }
+          : {}),
+        ...(m.imageUrl ? { imageUrl: m.imageUrl } : {}),
+        ...(m.videoUrl ? { videoUrl: m.videoUrl } : {}),
+      }));
+
+    const forkedSession = new ChatSession({
+      sessionId: newSessionId,
+      userId,
+      title: sourceSession.title || 'Shared AISA™ Chat',
+      messages: clonedMessages,
+      forkedFromShareId: canonicalShareId,
+      lastModified: Date.now(),
+    });
+    await forkedSession.save();
+
+    return res.json({
+      success: true,
+      sessionId: forkedSession.sessionId,
+      title: forkedSession.title,
+      messages: forkedSession.messages || [],
+      forked: true,
+    });
+  } catch (err) {
+    console.error('[CONTINUE SHARED CHAT ERROR]', err);
+    return res.status(500).json({ error: 'Failed to open shared chat for continuation' });
   }
 });
 
@@ -1303,7 +1397,10 @@ router.post('/:sessionId/share', optionalVerifyToken, identifyGuest, async (req,
       return res.status(404).json({ error: 'Session not found' });
     }
 
-    const origin = `${req.protocol}://${req.get('host')}`;
+    const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https')
+      .split(',')[0]
+      .trim();
+    const origin = `${proto}://${req.get('host')}`;
     const shareUrl = `${origin}/api/chat/shared/${session.shareId}`;
 
     return res.json({

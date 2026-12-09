@@ -46,6 +46,7 @@ const chatSessionSchema = new mongoose.Schema({
   shareId: { type: String, unique: true, sparse: true, index: true },
   isShared: { type: Boolean, default: false },
   sharedAt: { type: Date },
+  forkedFromShareId: { type: String, index: true },
   lastModified: { type: Number, default: Date.now },
   detectedMode: { type: String, default: 'NORMAL_CHAT' }
 }, { timestamps: true });

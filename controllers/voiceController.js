@@ -382,7 +382,10 @@ export const transcribeAudio = async (req, res) => {
         const isAutoLang = !requestedLanguage || requestedLanguage.toLowerCase() === 'auto';
         const defaultPrompt =
             'If the spoken language is Hindi/Hindustani, always transcribe it in Devanagari script (हिंदी), never Urdu/Arabic script. For every other language, transcribe accurately in that spoken language.';
-        const effectivePrompt = requestedPrompt || (isAutoLang ? defaultPrompt : '');
+        const isDevanagariLang = ['hi', 'mr', 'sa'].includes(requestedLanguage.toLowerCase());
+        const effectivePrompt =
+            requestedPrompt ||
+            (isAutoLang || isDevanagariLang ? defaultPrompt : '');
 
         const formData = new FormData();
         formData.append('file', new Blob([audioBuffer], { type: mimeType }), fileName);
