@@ -67,6 +67,7 @@ const allowedOrigins = [
   "https://uwo24.com",
   "https://www.uwo24.com",
   "http://localhost:8081",
+  "http://localhost:8082",
   cleanFrontendHost ? `https://${cleanFrontendHost}` : null,
   cleanFrontendHost ? `https://www.${cleanFrontendHost}` : null,
 ].filter(Boolean);
@@ -75,9 +76,10 @@ console.log("📡 Allowed CORS Origins:", allowedOrigins);
 
 app.use(cors({
   origin: (origin, callback) => {
-    // If no origin (e.g., server-to-server or mobile app), allowed origin, or Azure Container Apps domain
+    // Allow server-to-server/mobile (no origin), localhost/127.0.0.1 dev ports, allowed origins, or Azure Container Apps domain
     if (
       !origin ||
+      /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin) ||
       allowedOrigins.some(ao => origin.startsWith(ao)) ||
       /^https:\/\/[a-z0-9-]+\.[a-z0-9-]+\.[a-z0-9-]+\.azurecontainerapps\.io$/i.test(origin)
     ) {
@@ -89,7 +91,7 @@ app.use(cors({
   },
   credentials: true,
   methods: ["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
-  allowedHeaders: ["Content-Type", "Authorization", "X-Device-Fingerprint"]
+  allowedHeaders: ["Content-Type", "Authorization", "X-Device-Fingerprint", "X-Device-Label"]
 }));
 app.use(cookieParser())
 app.use(express.json({ limit: "50mb" }));
