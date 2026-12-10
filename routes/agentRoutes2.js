@@ -18,13 +18,15 @@ router.get('/', async (req, res) => {
 // Create a new agent
 router.post('/', async (req, res) => {
   try {
-    const { agentName, description, category, avatar, url } = req.body;
+    const { agentName, description, category, avatar, url, playStoreUrl, appStoreUrl } = req.body;
     const newAgent = new agentModel({
       agentName,
       description,
       category,
       avatar,
-      url
+      url,
+      playStoreUrl: String(playStoreUrl || '').trim(),
+      appStoreUrl: String(appStoreUrl || '').trim()
     });
     const savedAgent = await newAgent.save();
     res.status(201).json(savedAgent);

@@ -298,6 +298,8 @@ const agentListProjection = {
     }
   },
   url: { $ifNull: ['$url', ''] },
+  playStoreUrl: { $ifNull: ['$playStoreUrl', ''] },
+  appStoreUrl: { $ifNull: ['$appStoreUrl', ''] },
   access: {
     redirectType: { $ifNull: ['$access.redirectType', ''] },
     redirectUrl: { $ifNull: ['$access.redirectUrl', ''] },
@@ -447,7 +449,7 @@ route.get("/", async (req, res) => {
 //create agents
 route.post('/', verifyToken, async (req, res) => {
   try {
-    const { agentName, description, category, avatar, url, pricingModel, pricingConfig, platform, pricing } = req.body;
+    const { agentName, description, category, avatar, url, playStoreUrl, appStoreUrl, pricingModel, pricingConfig, platform, pricing } = req.body;
 
     // Construct pricing object
     let pricingData;
@@ -497,6 +499,8 @@ route.post('/', verifyToken, async (req, res) => {
       category,
       ...(avatarDoc && { avatar: avatarDoc }),
       url,
+      playStoreUrl: String(playStoreUrl || '').trim(),
+      appStoreUrl: String(appStoreUrl || '').trim(),
       pricing: pricingData,
       platform: platform || 'AI-MALL',
       status: isAdmin ? 'Live' : 'Inactive',

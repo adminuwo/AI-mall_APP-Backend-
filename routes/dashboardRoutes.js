@@ -120,6 +120,8 @@ router.get('/admin/stats', async (req, res) => {
         agentName: a.agentName,
         description: a.description || '',
         url: a.url || '',
+        playStoreUrl: a.playStoreUrl || '',
+        appStoreUrl: a.appStoreUrl || '',
         category: a.category || '',
         pricing: a.pricing || 'Free',
         platform: a.platform || 'AI-MALL',

@@ -52,7 +52,7 @@ const normalizePricing = (body) => {
 };
 
 const buildAgentPayload = (req, ownerId) => {
-  const { agentName, description, category, url } = req.body;
+  const { agentName, description, category, url, playStoreUrl, appStoreUrl } = req.body;
 
   if (!agentName?.trim()) {
     throw new AppError('agentName is required', 400);
@@ -71,6 +71,8 @@ const buildAgentPayload = (req, ownerId) => {
     category: normalizeCategory(category),
     platform: req.body.platform || 'AI-MALL',
     url: url || req.body.agentUrl || '',
+    playStoreUrl: String(playStoreUrl || req.body.androidUrl || '').trim(),
+    appStoreUrl: String(appStoreUrl || req.body.iosUrl || '').trim(),
     pricing: normalizePricing(req.body),
     status: admin ? 'Live' : 'Inactive',
     reviewStatus: admin ? 'Approved' : 'Pending Review',
