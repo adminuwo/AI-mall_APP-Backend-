@@ -1,7 +1,16 @@
 import sharp from 'sharp';
 import { v4 as uuidv4 } from 'uuid';
 import {
+  azureBlobEnabled,
+  azureBlobSignedUrlTtlSeconds,
+  azureBlobSignedUrlsEnabled,
+  buildCanonicalAzureBlobUrl,
+  getSignedAzureBlobReadUrl,
+  uploadBufferToAzureBlob
+} from '../config/azureBlob.js';
+import {
   buildCanonicalGcsUrl,
+  gcsBucketName,
   gcsSignedUrlsEnabled,
   gcsSignedUrlTtlSeconds,
   getSignedGcsReadUrl,
@@ -43,18 +52,46 @@ const normalizeAvatarUrl = (value) => {
   return converted === LEGACY_DEFAULT_AGENT_AVATAR_URL ? DEFAULT_AGENT_AVATAR_URL : converted;
 };
 
-const getCachedSignedUrl = async (storagePath) => {
+const extractStoragePathFromUrl = (value) => {
+  if (typeof value !== 'string') return '';
+  const trimmed = value.trim();
+  if (!trimmed) return '';
+
+  // Legacy GCS URL: https://storage.googleapis.com/<bucket>/<storagePath>
+  const gcsBucket = gcsBucketName || 'ai-mall_objects';
+  const gcsMatch = trimmed.match(/^https?:\/\/storage\.googleapis\.com\/([^/]+)\/(.+?)(?:\?.*)?$/i);
+  if (gcsMatch && (gcsMatch[1] === gcsBucket || gcsMatch[1] === 'ai-mall_objects')) {
+    return decodeURIComponent(gcsMatch[2]);
+  }
+
+  // Azure Blob URL: https://<account>.blob.core.windows.net/<container>/<storagePath>
+  const azureMatch = trimmed.match(/^https?:\/\/[^.]+\.blob\.core\.windows\.net\/([^/]+)\/(.+?)(?:\?.*)?$/i);
+  if (azureMatch) {
+    return decodeURIComponent(azureMatch[2]);
+  }
+
+  return '';
+};
+
+const getCachedSignedUrl = async (storagePath, provider = 'azure') => {
   const now = Date.now();
-  const cached = signedUrlCache.get(storagePath);
+  const cacheKey = `${provider}:${storagePath}`;
+  const ttlSeconds =
+    provider === 'azure' ? azureBlobSignedUrlTtlSeconds : gcsSignedUrlTtlSeconds;
+  const cached = signedUrlCache.get(cacheKey);
 
   if (cached && cached.expiresAt > now + SIGNED_URL_REFRESH_BUFFER_MS) {
     return cached.url;
   }
 
-  const url = await getSignedGcsReadUrl(storagePath);
-  signedUrlCache.set(storagePath, {
+  const url =
+    provider === 'azure'
+      ? await getSignedAzureBlobReadUrl(storagePath)
+      : await getSignedGcsReadUrl(storagePath);
+
+  signedUrlCache.set(cacheKey, {
     url,
-    expiresAt: now + gcsSignedUrlTtlSeconds * 1000
+    expiresAt: now + ttlSeconds * 1000
   });
 
   if (signedUrlCache.size > SIGNED_URL_CACHE_MAX_ITEMS) {
@@ -75,16 +112,19 @@ export const normalizeStoredAvatar = (avatar) => {
   }
 
   if (typeof avatar === 'object') {
+    const normalizedUrl = normalizeAvatarUrl(avatar.url);
+    const storagePath = avatar.storagePath || extractStoragePathFromUrl(normalizedUrl);
     return {
-      url: normalizeAvatarUrl(avatar.url),
-      storagePath: avatar.storagePath || '',
+      url: normalizedUrl,
+      storagePath,
       uploadedAt: avatar.uploadedAt || null
     };
   }
 
+  const normalizedUrl = normalizeAvatarUrl(avatar);
   return {
-    url: normalizeAvatarUrl(avatar),
-    storagePath: '',
+    url: normalizedUrl,
+    storagePath: extractStoragePathFromUrl(normalizedUrl),
     uploadedAt: null
   };
 };
@@ -96,25 +136,44 @@ export const getAvatarUrlForResponse = async (avatar) => {
 
 export const getAvatarForResponse = async (avatar) => {
   const storedAvatar = normalizeStoredAvatar(avatar);
+  const storagePath = storedAvatar.storagePath || extractStoragePathFromUrl(storedAvatar.url);
   let signed = false;
+  let signedUrlExpiresInSeconds = null;
   let url = storedAvatar.url || DEFAULT_AGENT_AVATAR_URL;
 
-  if (storedAvatar.storagePath && gcsSignedUrlsEnabled) {
+  if (storagePath && azureBlobEnabled) {
+    if (azureBlobSignedUrlsEnabled) {
+      try {
+        url = await getCachedSignedUrl(storagePath, 'azure');
+        signed = true;
+        signedUrlExpiresInSeconds = azureBlobSignedUrlTtlSeconds;
+      } catch (error) {
+        console.error(
+          `[AZURE BLOB SIGNED URL] Failed to sign ${storagePath}: ${error.message}`
+        );
+        url = buildCanonicalAzureBlobUrl(storagePath);
+      }
+    } else {
+      url = buildCanonicalAzureBlobUrl(storagePath);
+    }
+  } else if (storagePath && gcsSignedUrlsEnabled) {
     try {
-      url = await getCachedSignedUrl(storedAvatar.storagePath);
+      url = await getCachedSignedUrl(storagePath, 'gcs');
       signed = true;
+      signedUrlExpiresInSeconds = gcsSignedUrlTtlSeconds;
     } catch (error) {
       console.error(
-        `[GCS SIGNED URL] Failed to sign ${storedAvatar.storagePath}: ${error.message}`
+        `[GCS SIGNED URL] Failed to sign ${storagePath}: ${error.message}`
       );
     }
   }
 
   return {
     ...storedAvatar,
+    storagePath,
     url,
     signed,
-    signedUrlExpiresInSeconds: signed ? gcsSignedUrlTtlSeconds : null
+    signedUrlExpiresInSeconds
   };
 };
 
@@ -148,6 +207,31 @@ export const uploadAgentAvatar = async ({ file, vendorId, agentId }) => {
     'avatar',
     filename
   ].join('/');
+
+  if (azureBlobEnabled) {
+    try {
+      await uploadBufferToAzureBlob(storagePath, optimizedBuffer, {
+        contentType: 'image/webp',
+        cacheControl: 'public, max-age=31536000, immutable',
+        metadata: {
+          originalName: sanitizePathPart(file.originalname || ''),
+          optimizedBy: 'sharp',
+          width: '256',
+          height: '256'
+        }
+      });
+
+      return {
+        url: buildCanonicalAzureBlobUrl(storagePath),
+        storagePath,
+        uploadedAt: new Date()
+      };
+    } catch (azureErr) {
+      console.warn(
+        `⚠️ [AvatarService] Azure Blob upload unavailable (${azureErr.message}), falling back to Cloudinary...`
+      );
+    }
+  }
 
   try {
     await uploadBufferToGcs(storagePath, optimizedBuffer, {
