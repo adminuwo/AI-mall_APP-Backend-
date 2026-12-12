@@ -18,58 +18,50 @@ import UserModel from '../models/User.js';
 import generateTokenAndSetCookies from '../utils/generateTokenAndSetCookies.js';
 import { welcomeEmail } from '../utils/Email.js';
 import { recordDeviceAndNotify } from '../utils/deviceTracking.js';
+import { verifyToken } from '../middleware/authorization.js';
 
 const router = express.Router();
 
 // ─── Shared SSO secret (must match AISA backend's SSO_SECRET) ─────────────────
 const getSsoSecret = () => {
   const secret = process.env.SSO_SECRET || process.env.JWT_SECRET;
-  if (!secret || secret === 'fallback_secret') {
-    console.warn('[SSO] WARNING: SSO_SECRET not set! Using insecure fallback.');
+  if (!secret || secret === 'fallback_secret' || secret === 'sso_fallback_secret_CHANGE_ME') {
+    throw new Error('SSO_SECRET or JWT_SECRET must be configured securely');
   }
-  return secret || 'sso_fallback_secret_CHANGE_ME';
+  return secret;
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 1. POST /api/auth/sso/generate
-//    Protected: requires a valid Bearer token (the user's existing AIMALL session)
+//    Protected: requires a valid authenticated AIMALL session
 //    Returns:  { sso_token: "..." } — a 60-second handoff token
 // ─────────────────────────────────────────────────────────────────────────────
-router.post('/generate', async (req, res) => {
-  const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    return res.status(401).json({ error: 'Not authenticated' });
-  }
-
-  const sessionToken = authHeader.slice(7);
-
-  let sessionPayload;
+router.post('/generate', verifyToken, async (req, res) => {
   try {
-    sessionPayload = jwt.verify(sessionToken, process.env.JWT_SECRET || 'fallback_secret');
+    const { email, name, id } = req.user;
+    if (!email) {
+      return res.status(400).json({ error: 'Session token missing email claim' });
+    }
+
+    // Issue a short-lived SSO handoff token (60 seconds, different audience)
+    const ssoToken = jwt.sign(
+      {
+        sub: id || email,
+        email,
+        name: name || email.split('@')[0],
+        iss: 'aimall',
+        aud: 'sso-handoff',
+      },
+      getSsoSecret(),
+      { expiresIn: '60s' }
+    );
+
+    console.log(`[SSO] Generated handoff token for ${email}`);
+    return res.status(200).json({ sso_token: ssoToken });
   } catch (err) {
-    return res.status(401).json({ error: 'Invalid or expired session token' });
+    console.error('[SSO] Generate error:', err.message);
+    return res.status(500).json({ error: 'Failed to generate SSO token' });
   }
-
-  const { email, name, id } = sessionPayload;
-  if (!email) {
-    return res.status(400).json({ error: 'Session token missing email claim' });
-  }
-
-  // Issue a short-lived SSO handoff token (60 seconds, different audience)
-  const ssoToken = jwt.sign(
-    {
-      sub: id || email,
-      email,
-      name: name || email.split('@')[0],
-      iss: 'aimall',
-      aud: 'sso-handoff',
-    },
-    getSsoSecret(),
-    { expiresIn: '60s' }
-  );
-
-  console.log(`[SSO] Generated handoff token for ${email}`);
-  return res.status(200).json({ sso_token: ssoToken });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -127,6 +119,9 @@ router.post('/handoff', async (req, res) => {
       await recordDeviceAndNotify(user, req, { isSignup: true });
       void welcomeEmail(user.name, user.email).catch(() => {});
     } else {
+      if (user.isBlocked) {
+        return res.status(403).json({ error: 'Your account has been blocked. Contact support.' });
+      }
       user.lastLogin = new Date();
       await recordDeviceAndNotify(user, req);
     }
@@ -167,12 +162,50 @@ router.post('/handoff', async (req, res) => {
 router.post('/uwo-login', async (req, res) => {
   const { email, name, uwo_token } = req.body;
 
-  if (!email) {
-    return res.status(400).json({ error: 'Missing email' });
+  if (!uwo_token || typeof uwo_token !== 'string') {
+    return res.status(401).json({ error: 'Missing or invalid UWO access token' });
   }
 
   try {
-    const normalizedEmail = String(email || '').trim().toLowerCase();
+    let verifiedEmail = '';
+    let verifiedName = '';
+
+    // Verify uwo_token via UWO Unified Auth /unified-auth/me endpoint (or UWO_JWT_SECRET if configured)
+    if (process.env.UWO_JWT_SECRET) {
+      const decodedUwo = jwt.verify(uwo_token, process.env.UWO_JWT_SECRET);
+      verifiedEmail = String(decodedUwo.email || '').trim().toLowerCase();
+      verifiedName = decodedUwo.name || decodedUwo.full_name || '';
+    } else {
+      const uwoBase = (process.env.UWO_UNIFIED_API_URL || 'https://uwo24.com/api').replace(/\/+$/, '');
+      const meUrl = uwoBase.includes('uwo24.com')
+        ? `${uwoBase}/unified-auth/me`
+        : `${uwoBase}/auth/me`;
+
+      const verifyRes = await fetch(meUrl, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${uwo_token}` },
+      });
+
+      if (!verifyRes.ok) {
+        return res.status(401).json({ error: 'Failed to verify UWO access token' });
+      }
+
+      const mePayload = await verifyRes.json();
+      const meUser = mePayload?.user || mePayload?.data || mePayload;
+      verifiedEmail = String(meUser?.email || '').trim().toLowerCase();
+      verifiedName = meUser?.name || meUser?.full_name || '';
+    }
+
+    if (!verifiedEmail) {
+      return res.status(401).json({ error: 'Verified UWO profile did not contain an email' });
+    }
+
+    if (email && String(email).trim().toLowerCase() !== verifiedEmail) {
+      return res.status(403).json({ error: 'Email mismatch with verified UWO token' });
+    }
+
+    const normalizedEmail = verifiedEmail;
+    const resolvedName = verifiedName || name || normalizedEmail.split('@')[0];
     let user = await UserModel.findOne({ email: normalizedEmail });
 
     if (!user) {
@@ -180,7 +213,7 @@ router.post('/uwo-login', async (req, res) => {
       const salt = await bcrypt.genSalt(10);
       const hashedPassword = await bcrypt.hash(crypto.randomBytes(20).toString('hex'), salt);
       user = await UserModel.create({
-        name: name || normalizedEmail.split('@')[0],
+        name: resolvedName,
         email: normalizedEmail,
         password: hashedPassword,
         isVerified: true,
@@ -188,6 +221,9 @@ router.post('/uwo-login', async (req, res) => {
       await recordDeviceAndNotify(user, req, { isSignup: true });
       void welcomeEmail(user.name, user.email).catch(() => {});
     } else {
+      if (user.isBlocked) {
+        return res.status(403).json({ error: 'Your account has been blocked. Contact support.' });
+      }
       user.lastLogin = new Date();
       await recordDeviceAndNotify(user, req);
     }

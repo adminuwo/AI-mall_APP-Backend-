@@ -2,7 +2,11 @@ import mongoose from 'mongoose';
 import dotenv from 'dotenv';
 dotenv.config();
 
-const MONGO_URI = process.env.MONGODB_ATLAS_URI || 'mongodb+srv://gurumukhahuja3_db_user:I264cAAGxgT9YcQR@cluster0.selr4is.mongodb.net/AI_MALL';
+const MONGO_URI = process.env.MONGODB_ATLAS_URI || process.env.MONGODB_URI;
+if (!MONGO_URI) {
+    console.error('MONGODB_ATLAS_URI (or MONGODB_URI) is required in environment variables.');
+    process.exit(1);
+}
 
 async function check() {
     try {

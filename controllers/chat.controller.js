@@ -28,16 +28,18 @@ export const chat = async (req, res, next) => {
             documents: document
         });
 
-        // 2. Persist to DB
+        // 2. Persist to DB scoped strictly to the authenticated user
+        const ownerId = String(req.user.id);
         let conversation;
         if (conversationId) {
-            conversation = await Conversation.findById(conversationId);
+            conversation = await Conversation.findOne({ _id: conversationId, userId: ownerId });
         }
 
         if (!conversation) {
+            const safeTitleSource = String(message || 'Attachment');
             conversation = new Conversation({
-                userId: 'admin', // Hardcoded for now
-                title: message.substring(0, 30) + (message.length > 30 ? '...' : ''), // Auto-title
+                userId: ownerId,
+                title: safeTitleSource.substring(0, 30) + (safeTitleSource.length > 30 ? '...' : ''), // Auto-title
                 messages: []
             });
         }
@@ -145,10 +147,12 @@ export const uploadAttachment = async (req, res, next) => {
 // @access  Public
 export const getHistory = async (req, res, next) => {
     try {
-        const query = { userId: 'admin' };
+        const ownerId = String(req.user.id);
+        const query = { userId: ownerId };
 
         if (req.query.search) {
-            const searchRegex = new RegExp(req.query.search, 'i');
+            const escaped = String(req.query.search).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            const searchRegex = new RegExp(escaped, 'i');
             query.$or = [
                 { title: searchRegex },
                 { 'messages.text': searchRegex }
@@ -173,7 +177,8 @@ export const getHistory = async (req, res, next) => {
 // @access  Public
 export const getConversation = async (req, res, next) => {
     try {
-        const conversation = await Conversation.findById(req.params.id);
+        const ownerId = String(req.user.id);
+        const conversation = await Conversation.findOne({ _id: req.params.id, userId: ownerId });
         if (!conversation) {
             return res.status(404).json({ success: false, message: 'Conversation not found' });
         }
@@ -191,12 +196,11 @@ export const getConversation = async (req, res, next) => {
 // @access  Public
 export const deleteConversation = async (req, res, next) => {
     try {
-        const conversation = await Conversation.findById(req.params.id);
+        const ownerId = String(req.user.id);
+        const conversation = await Conversation.findOneAndDelete({ _id: req.params.id, userId: ownerId });
         if (!conversation) {
             return res.status(404).json({ success: false, message: 'Conversation not found' });
         }
-
-        await Conversation.findByIdAndDelete(req.params.id);
 
         res.status(200).json({
             success: true,
@@ -212,7 +216,8 @@ export const deleteConversation = async (req, res, next) => {
 // @access  Public
 export const clearHistory = async (req, res, next) => {
     try {
-        await Conversation.deleteMany({ userId: 'admin' }); // Clear for current user
+        const ownerId = String(req.user.id);
+        await Conversation.deleteMany({ userId: ownerId });
 
         res.status(200).json({
             success: true,

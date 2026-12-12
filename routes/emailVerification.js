@@ -14,23 +14,24 @@ router.post("/", async (req, res) => {
         const language = req.body.language;
 
         console.log(`🔍 Verification attempt for: ${email}`);
-        console.log(`🔍 Received code: ${code}`);
 
         if (!email || !code) {
             return res.status(400).json({ msg: "Email and code are required" });
         }
 
-        const user = await userModel.findOne({ email });
+        const user = await userModel.findOne({ email }).select('+verificationCode');
 
         if (!user) {
             console.log(`❌ User not found: ${email}`);
             return res.status(404).json({ msg: "User not found" });
         }
 
-        console.log(`🔍 Stored code: ${user.verificationCode}`);
-        console.log(`🔍 Code match: ${user.verificationCode == code}`);
+        const normalizedInputCode = String(code).trim();
+        const storedCode = user.verificationCode !== undefined && user.verificationCode !== null
+            ? String(user.verificationCode).trim()
+            : '';
 
-        if (user.verificationCode == code) {
+        if (storedCode && storedCode === normalizedInputCode) {
             user.isVerified = true;
             user.verificationCode = undefined;
             await recordDeviceAndNotify(user, req, { isSignup: true });
@@ -53,7 +54,7 @@ router.post("/", async (req, res) => {
             );
 
         } else {
-            console.log(`❌ Invalid code for ${email}. Expected: ${user.verificationCode}, Got: ${code}`);
+            console.warn(`❌ Invalid verification code attempt for ${email}`);
             res.status(401).json({ msg: "Incorrect verification code" });
         }
 

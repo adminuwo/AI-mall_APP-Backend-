@@ -344,6 +344,10 @@ router.post('/:reportId/messages', verifyToken, async (req, res) => {
 
         const adminEmail = process.env.ADMIN_EMAIL || 'admin@uwo24.com';
         const isAdmin = req.user.email === adminEmail || req.user.role?.toLowerCase() === 'admin';
+        const reportOwnerId = String(report.userId?._id || report.userId || '');
+        if (!isAdmin && reportOwnerId !== String(req.user.id)) {
+            return res.status(403).json({ error: 'Access denied' });
+        }
         const senderRole = isAdmin ? 'admin' : (req.user.role?.toLowerCase() || 'vendor');
 
         const newMessage = await ReportMessage.create({

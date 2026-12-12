@@ -1,7 +1,12 @@
 import mongoose from 'mongoose';
+import dotenv from 'dotenv';
+dotenv.config();
 
-const uri1 = "mongodb+srv://admin_db_user:Mh0fXpXHaWH7lGT9@ai-mall.d7i1tvj.mongodb.net/?appName=AI-MALL";
-const uri2 = "mongodb://admin_db_user:Mh0fXpXHaWH7lGT9@ac-5vgi1tl-shard-00-00.d7i1tvj.mongodb.net:27017,ac-5vgi1tl-shard-00-01.d7i1tvj.mongodb.net:27017,ac-5vgi1tl-shard-00-02.d7i1tvj.mongodb.net:27017/?ssl=true&replicaSet=atlas-5vgi1tl-shard-0&authSource=admin&retryWrites=true&w=majority&appName=AI-MALL";
+const uri1 = process.env.MONGODB_ATLAS_URI || process.env.MONGODB_URI;
+if (!uri1) {
+  console.error('MONGODB_ATLAS_URI (or MONGODB_URI) is required in environment variables.');
+  process.exit(1);
+}
 
 async function testConnection(uri, label) {
   try {
@@ -15,8 +20,7 @@ async function testConnection(uri, label) {
 }
 
 async function run() {
-  await testConnection(uri1, 'SRV String');
-  await testConnection(uri2, 'Standard String');
+  await testConnection(uri1, 'Configured MongoDB URI');
   
   // Test family: 4
   try {

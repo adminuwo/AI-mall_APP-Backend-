@@ -23,11 +23,17 @@ const User = mongoose.model('User', userSchema);
 
 async function seedAdmin() {
     try {
-        await mongoose.connect(process.env.MONGODB_ATLAS_URI);
+        const uri = process.env.MONGODB_ATLAS_URI || process.env.MONGODB_URI;
+        const adminPassword = process.env.ADMIN_INITIAL_PASSWORD;
+        if (!uri || !adminPassword) {
+            console.error('MONGODB_ATLAS_URI and ADMIN_INITIAL_PASSWORD are required in environment variables.');
+            process.exit(1);
+        }
+
+        await mongoose.connect(uri);
         console.log('Connected to MongoDB');
 
-        const adminEmail = 'admin@uwo24.com';
-        const adminPassword = 'admin@1234';
+        const adminEmail = process.env.ADMIN_EMAIL || 'admin@uwo24.com';
         const hashedPassword = await bcrypt.hash(adminPassword, 10);
 
         const existingUser = await User.findOne({ email: adminEmail });

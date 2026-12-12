@@ -7,8 +7,14 @@ const router = express.Router()
 
 router.post("/", async (req, res) => {
     const { code, email } = req.body
-    const user = await userModel.findOne({ email })
-    if (user.verificationCode == code) {
+    if (!email || !code) {
+        return res.status(400).json({ msg: "Email and code are required" })
+    }
+    const user = await userModel.findOne({ email }).select('+verificationCode')
+    if (!user) {
+        return res.status(404).json({ msg: "User not found" })
+    }
+    if (user.verificationCode && String(user.verificationCode).trim() === String(code).trim()) {
         user.isVerified = true
         user.verificationCode = undefined
         const token = generateTokenAndSetCookies(res,user._id,email,user.name)

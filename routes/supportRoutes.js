@@ -2,38 +2,41 @@ import express from 'express';
 import SupportTicket from '../models/SupportTicket.js';
 import User from '../models/User.js';
 import { sendContactAdminEmail, sendSupportTicketEmail } from '../utils/Email.js';
+import { verifyToken, optionalVerifyToken } from '../middleware/authorization.js';
+import { isAdmin, isAdminUser } from '../middleware/isAdmin.js';
 
 const router = express.Router();
 
-router.post('/', async (req, res) => {
+router.post('/', optionalVerifyToken, async (req, res) => {
     try {
-        const { email, senderName, issueType, message, userId, subject } = req.body;
+        const { email, senderName, issueType, message, subject } = req.body;
+        const authenticatedUserId = req.user?.id || null;
 
         if (!email || !issueType || !message) {
             return res.status(400).json({ error: 'Missing required fields' });
         }
 
         const newTicket = new SupportTicket({
-            email,
-            senderName: senderName || 'Guest User',
+            email: req.user?.email || email,
+            senderName: senderName || req.user?.name || 'Guest User',
             issueType,
             message,
             subject: subject || 'No Subject',
-            userId: userId || null
+            userId: authenticatedUserId
         });
 
         await newTicket.save();
 
         // Forward every submitted support ticket to ai.mall@uwo24.com
         try {
-            let resolvedName = senderName;
-            if (!resolvedName && userId) {
-                const senderUser = await User.findById(userId).select('name');
+            let resolvedName = senderName || req.user?.name;
+            if (!resolvedName && authenticatedUserId) {
+                const senderUser = await User.findById(authenticatedUserId).select('name');
                 if (senderUser?.name) resolvedName = senderUser.name;
             }
             await sendSupportTicketEmail({
                 ticketId: newTicket._id,
-                email,
+                email: newTicket.email,
                 senderName: resolvedName || 'App User',
                 issueType,
                 subject: subject || issueType,
@@ -43,15 +46,15 @@ router.post('/', async (req, res) => {
             console.error("Failed to send support ticket email:", emailErr);
         }
 
-        // If it's an Admin Support Request, also notify vendor-contact channel if configured
-        if (issueType === 'AdminSupport') {
+        // If it's an Admin Support Request from an authenticated user, also notify vendor-contact channel
+        if (issueType === 'AdminSupport' && authenticatedUserId) {
             try {
-                const vendor = userId ? await User.findById(userId).select('name') : null;
+                const vendor = await User.findById(authenticatedUserId).select('name');
                 const vendorName = vendor ? vendor.name : (senderName || 'Vendor');
 
                 await sendContactAdminEmail({
                     name: vendorName,
-                    email,
+                    email: newTicket.email,
                     subject: subject || issueType,
                     message,
                 });
@@ -67,14 +70,14 @@ router.post('/', async (req, res) => {
     }
 });
 
-// Reply to a ticket
-router.post('/:id/reply', async (req, res) => {
+// Reply to a ticket (Authenticated ticket owner or Admin only)
+router.post('/:id/reply', verifyToken, async (req, res) => {
     try {
         const { id } = req.params;
-        const { message, sender, senderId } = req.body;
+        const { message } = req.body;
 
-        if (!message || !sender) {
-            return res.status(400).json({ message: 'Message and sender are required' });
+        if (!message) {
+            return res.status(400).json({ message: 'Message is required' });
         }
 
         const ticket = await SupportTicket.findById(id);
@@ -82,27 +85,36 @@ router.post('/:id/reply', async (req, res) => {
             return res.status(404).json({ message: 'Ticket not found' });
         }
 
+        const adminRequest = isAdminUser(req.user);
+        const isTicketOwner = ticket.userId && String(ticket.userId) === String(req.user.id);
+
+        if (!adminRequest && !isTicketOwner) {
+            return res.status(403).json({ message: 'Access denied to this support ticket' });
+        }
+
+        const actualSender = adminRequest ? 'admin' : 'user';
+        const actualSenderId = req.user.id;
+
         ticket.replies.push({
-            sender,
+            sender: actualSender,
             message,
-            senderId,
+            senderId: actualSenderId,
             createdAt: new Date()
         });
 
         ticket.updatedAt = new Date();
 
-        // Auto-update status based on sender
-        if (sender === 'admin' && ticket.status === 'open') {
+        // Auto-update status based on verified sender role
+        if (actualSender === 'admin' && ticket.status === 'open') {
             ticket.status = 'in_progress';
-        } else if (sender === 'user' && ticket.status === 'resolved') {
+        } else if (actualSender === 'user' && ticket.status === 'resolved') {
             ticket.status = 'in_progress'; // Re-open if user replies
         }
 
         await ticket.save();
 
         // Notify User if Admin replied
-        if (sender === 'admin' && ticket.userId) {
-            // Dynamic import to avoid circular dependency issues if any, though likely safe to import at top
+        if (actualSender === 'admin' && ticket.userId) {
             const Notification = (await import('../models/Notification.js')).default;
             await Notification.create({
                 userId: ticket.userId,
@@ -121,11 +133,15 @@ router.post('/:id/reply', async (req, res) => {
     }
 });
 
-// Get tickets for a user (Vendor Support History)
-router.get('/user/:userId', async (req, res) => {
+// Get tickets for a user (Authenticated owner or Admin only)
+router.get('/user/:userId', verifyToken, async (req, res) => {
     try {
         const { userId } = req.params;
         const { type } = req.query;
+
+        if (!isAdminUser(req.user) && String(req.user.id) !== String(userId)) {
+            return res.status(403).json({ error: 'Access denied' });
+        }
 
         const query = { userId };
         if (type) {
@@ -141,7 +157,7 @@ router.get('/user/:userId', async (req, res) => {
 });
 
 // Admin: Get all tickets
-router.get('/admin/all', async (req, res) => {
+router.get('/admin/all', verifyToken, isAdmin, async (req, res) => {
     try {
         const tickets = await SupportTicket.find().sort({ createdAt: -1 });
         res.json(tickets);

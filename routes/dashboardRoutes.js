@@ -8,11 +8,13 @@ import Notification from "../models/Notification.js";
 import Settings from "../models/Settings.js";
 import { updateRateLimit } from "../middleware/dynamicRateLimiter.js";
 import { normalizeStoredAvatar } from "../services/avatarService.js";
+import { verifyToken } from "../middleware/authorization.js";
+import { isAdmin } from "../middleware/isAdmin.js";
 const router = express.Router();
 
 // Dashboard Stats
 // Matched to frontend: /api/dashboard/stats
-router.get('/dashboard/stats', async (req, res) => {
+router.get('/dashboard/stats', verifyToken, async (req, res) => {
   try {
     const sessionCount = await ChatSession.countDocuments();
     const liveAgentsCount = await Agent.countDocuments({ status: { $in: ['Live', 'active', 'Active'] } });
@@ -30,7 +32,7 @@ router.get('/dashboard/stats', async (req, res) => {
 
 // Admin Overview Stats
 // Matched to frontend: /api/admin/stats
-router.get('/admin/stats', async (req, res) => {
+router.get('/admin/stats', verifyToken, isAdmin, async (req, res) => {
   try {
     const [
       totalUsers,
@@ -147,11 +149,11 @@ let automations = [
   { id: '3', name: 'Code Reviewer', description: 'Auto-review PRs on GitHub', active: true, type: 'Dev' },
 ];
 
-router.get('/automations', (req, res) => {
+router.get('/automations', verifyToken, (req, res) => {
   res.json(automations);
 });
 
-router.post('/automations/:id/toggle', (req, res) => {
+router.post('/automations/:id/toggle', verifyToken, isAdmin, (req, res) => {
   const { id } = req.params;
   const auto = automations.find(a => a.id === id);
   if (auto) {
@@ -163,7 +165,7 @@ router.post('/automations/:id/toggle', (req, res) => {
 });
 
 // Admin Settings
-router.get('/admin/settings', async (req, res) => {
+router.get('/admin/settings', verifyToken, isAdmin, async (req, res) => {
   try {
     let settings = await Settings.findOne();
     if (!settings) {
@@ -175,7 +177,7 @@ router.get('/admin/settings', async (req, res) => {
   }
 });
 
-router.post('/admin/settings/maintenance', async (req, res) => {
+router.post('/admin/settings/maintenance', verifyToken, isAdmin, async (req, res) => {
   try {
     const { enabled } = req.body;
     let settings = await Settings.findOne();
@@ -222,7 +224,7 @@ router.post('/admin/settings/maintenance', async (req, res) => {
 });
 
 // Toggle Kill Switch
-router.post('/admin/settings/killswitch', async (req, res) => {
+router.post('/admin/settings/killswitch', verifyToken, isAdmin, async (req, res) => {
   try {
     const { enabled } = req.body;
     let settings = await Settings.findOne();
@@ -239,7 +241,7 @@ router.post('/admin/settings/killswitch', async (req, res) => {
 });
 
 // Update Rate Limit
-router.post('/admin/settings/ratelimit', async (req, res) => {
+router.post('/admin/settings/ratelimit', verifyToken, isAdmin, async (req, res) => {
   try {
     const { limit } = req.body;
     let settings = await Settings.findOne();
@@ -258,13 +260,21 @@ router.post('/admin/settings/ratelimit', async (req, res) => {
   }
 });
 
-router.post('/admin/settings', async (req, res) => {
+router.post('/admin/settings', verifyToken, isAdmin, async (req, res) => {
   try {
+    const allowedFields = ['maintenanceMode', 'globalKillSwitch', 'platformName', 'contactEmail', 'globalRateLimit'];
+    const sanitizedUpdates = {};
+    for (const key of allowedFields) {
+      if (Object.prototype.hasOwnProperty.call(req.body, key)) {
+        sanitizedUpdates[key] = req.body[key];
+      }
+    }
+
     let settings = await Settings.findOne();
     if (!settings) {
-      settings = await Settings.create(req.body);
+      settings = await Settings.create(sanitizedUpdates);
     } else {
-      Object.assign(settings, req.body);
+      Object.assign(settings, sanitizedUpdates);
       await settings.save();
     }
     res.json(settings);

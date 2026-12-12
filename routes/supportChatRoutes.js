@@ -3,6 +3,7 @@ import SupportChat from '../models/SupportChat.js';
 import Notification from '../models/Notification.js';
 import User from '../models/User.js';
 import { verifyToken } from '../middleware/authorization.js';
+import { isAdminUser } from '../middleware/isAdmin.js';
 
 const router = express.Router();
 
@@ -137,6 +138,10 @@ router.post('/:chatId/close', verifyToken, async (req, res) => {
     try {
         const chat = await SupportChat.findById(req.params.chatId);
         if (!chat) return res.status(404).json({ error: 'Chat not found' });
+
+        if (String(chat.userId) !== String(req.user.id) && !isAdminUser(req.user)) {
+            return res.status(403).json({ error: 'Unauthorized' });
+        }
 
         chat.status = 'closed';
         await chat.save();

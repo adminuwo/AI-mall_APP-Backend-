@@ -53,7 +53,7 @@ export const createOrder = async (req, res) => {
                     }
                 },
                 { new: true }
-            );
+            ).select('-password -verificationCode -resetPasswordOTP -resetPasswordOTPExpires -resetPasswordToken -resetPasswordExpires');
             return res.status(200).json({ message: "Plan updated to Basic", user: updatedUser, amount: 0 });
         }
 
@@ -87,10 +87,9 @@ export const verifyPayment = async (req, res) => {
         const { razorpay_order_id, razorpay_payment_id, razorpay_signature, plan, amount } = req.body;
         const userId = req.user.id;
 
-        console.log('[VERIFY PAYMENT] Received data:', {
+        console.log('[VERIFY PAYMENT] Received order verification request:', {
             razorpay_order_id,
             razorpay_payment_id,
-            razorpay_signature,
             plan,
             amount,
             userId
@@ -103,13 +102,12 @@ export const verifyPayment = async (req, res) => {
             .update(body.toString())
             .digest("hex");
 
-        console.log('[VERIFY PAYMENT] Signature comparison:', {
-            received: razorpay_signature,
-            expected: expectedSignature,
-            match: expectedSignature === razorpay_signature
-        });
+        const sigBuf = Buffer.from(String(razorpay_signature || ''), 'utf8');
+        const expBuf = Buffer.from(expectedSignature, 'utf8');
+        const isAuthentic =
+            sigBuf.length === expBuf.length && crypto.timingSafeEqual(sigBuf, expBuf);
 
-        const isAuthentic = expectedSignature === razorpay_signature;
+        console.log('[VERIFY PAYMENT] Signature verified:', { match: isAuthentic });
 
         if (isAuthentic) {
             const capitalizedPlan = plan.charAt(0).toUpperCase() + plan.slice(1);
@@ -128,7 +126,7 @@ export const verifyPayment = async (req, res) => {
                     }
                 },
                 { new: true }
-            );
+            ).select('-password -verificationCode -resetPasswordOTP -resetPasswordOTPExpires -resetPasswordToken -resetPasswordExpires');
 
             if (!updatedUser) {
                 console.error('[VERIFY PAYMENT] User not found in database:', userId);

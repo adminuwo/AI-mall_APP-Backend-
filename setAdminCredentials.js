@@ -9,11 +9,12 @@ const __dirname = path.dirname(__filename);
 
 dotenv.config({ path: path.join(__dirname, '.env') });
 
-const MONGO_URI = process.env.MONGODB_ATLAS_URI;
+const MONGO_URI = process.env.MONGODB_ATLAS_URI || process.env.MONGODB_URI;
+const ADMIN_PASSWORD = process.env.ADMIN_INITIAL_PASSWORD;
 
 async function setAdmin() {
-    if (!MONGO_URI) {
-        console.error('MONGODB_ATLAS_URI not found in .env');
+    if (!MONGO_URI || !ADMIN_PASSWORD) {
+        console.error('MONGODB_ATLAS_URI (or MONGODB_URI) and ADMIN_INITIAL_PASSWORD must be set in environment variables.');
         process.exit(1);
     }
 
@@ -22,14 +23,12 @@ async function setAdmin() {
         await mongoose.connect(MONGO_URI);
         console.log('Connected.');
 
-        const email = 'admin@uwo24.com';
-        const password = 'admin@1234';
+        const email = process.env.ADMIN_EMAIL || 'admin@uwo24.com';
 
         console.log(`Setting credentials for: ${email}`);
-        console.log(`Target Password: ${password}`);
 
         const salt = await bcrypt.genSalt(10);
-        const hashedPassword = await bcrypt.hash(password, salt);
+        const hashedPassword = await bcrypt.hash(ADMIN_PASSWORD, salt);
 
         const result = await mongoose.connection.db.collection('users').updateOne(
             { email: email.toLowerCase().trim() },

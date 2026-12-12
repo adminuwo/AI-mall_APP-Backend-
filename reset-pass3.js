@@ -6,29 +6,36 @@ import User from './models/User.js';
 dotenv.config();
 
 async function main() {
-  await mongoose.connect(process.env.MONGODB_ATLAS_URI);
+  const uri = process.env.MONGODB_ATLAS_URI || process.env.MONGODB_URI;
+  const newPassword = process.env.ADMIN_INITIAL_PASSWORD;
+  if (!uri || !newPassword) {
+    console.error("MONGODB_ATLAS_URI and ADMIN_INITIAL_PASSWORD are required in environment variables.");
+    process.exit(1);
+  }
+
+  await mongoose.connect(uri);
   console.log("Connected to MongoDB");
 
-  const users = await User.find({});
-  console.log("Users in DB:");
-  users.forEach(u => console.log(`- ${u.email} (Role: ${u.role})`));
+  const adminEmail = process.env.ADMIN_EMAIL || 'admin@uwo24.com';
+  const hashedPassword = await bcrypt.hash(newPassword, 10);
 
-  let admin = await User.findOne({ email: 'admin@uwo24.com' });
+  let admin = await User.findOne({ email: adminEmail });
   if (admin) {
-    console.log("Found admin. Resetting password to 'password123'...");
-    admin.password = 'password123';
+    console.log("Found admin. Resetting password from ADMIN_INITIAL_PASSWORD...");
+    admin.password = hashedPassword;
     await admin.save();
     console.log("Admin password reset successfully.");
   } else {
     console.log("Admin not found. Creating...");
     admin = new User({
         name: 'Admin',
-        email: 'admin@uwo24.com',
-        password: 'password123',
-        role: 'admin'
+        email: adminEmail,
+        password: hashedPassword,
+        role: 'admin',
+        isVerified: true
     });
     await admin.save();
-    console.log("Created admin@uwo24.com with password123");
+    console.log(`Created ${adminEmail} successfully.`);
   }
   process.exit(0);
 }

@@ -32,15 +32,15 @@ const userSchema = new mongoose.Schema({
         default: "user"
     },
     chatSessions: [{ type: mongoose.Schema.Types.ObjectId, ref: "ChatSession" }],
-    verificationCode: Number,
+    verificationCode: { type: Number, select: false },
     isBlocked: {
         type: Boolean,
         default: false
     },
-    resetPasswordOTP: String,
-    resetPasswordOTPExpires: Date,
-    resetPasswordToken: String,
-    resetPasswordExpires: Date,
+    resetPasswordOTP: { type: String, select: false },
+    resetPasswordOTPExpires: { type: Date, select: false },
+    resetPasswordToken: { type: String, select: false },
+    resetPasswordExpires: { type: Date, select: false },
 
     // Vendor-specific fields
     isVendor: {
@@ -126,5 +126,20 @@ const userSchema = new mongoose.Schema({
     }
 
 }, { timestamps: true });
+
+userSchema.set('toJSON', {
+    transform: (_doc, ret) => {
+        delete ret.password;
+        delete ret.verificationCode;
+        delete ret.resetPasswordOTP;
+        delete ret.resetPasswordOTPExpires;
+        delete ret.resetPasswordToken;
+        delete ret.resetPasswordExpires;
+        delete ret.chatLockPinHash;
+        delete ret.expoPushTokens;
+        delete ret.knownDevices;
+        return ret;
+    }
+});
 
 export default mongoose.model('User', userSchema);

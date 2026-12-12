@@ -45,9 +45,14 @@ const app = express();
 // Trust proxy is required for Cloud Run / Load Balancers to get correct IP
 app.set('trust proxy', 1);
 
-// ULTRA-DEBUG: Log every single request to the server
+const redactUrlForLog = (rawUrl = '') =>
+  String(rawUrl)
+    .replace(/(\/reset-password\/)[^/?#]+/gi, '$1[REDACTED]')
+    .replace(/([?&](?:token|sso_token|access_token|uwo_token|api_key|key|secret|otp|code|password)=)[^&#]*/gi, '$1[REDACTED]');
+
+// Log every request to the server (with sensitive tokens redacted)
 app.use((req, res, next) => {
-  console.log(`[GLOBAL DEBUG] ${req.method} ${req.originalUrl}`);
+  console.log(`[GLOBAL DEBUG] ${req.method} ${redactUrlForLog(req.originalUrl)}`);
   next();
 });
 
@@ -112,7 +117,7 @@ app.get("/api/health", (req, res) => {
 
 // Log all /api requests
 app.use('/api', (req, res, next) => {
-  console.log(`[API DEBUG] ${req.method} ${req.url}`);
+  console.log(`[API DEBUG] ${req.method} ${redactUrlForLog(req.url)}`);
   next();
 });
 

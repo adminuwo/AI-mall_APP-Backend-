@@ -7,9 +7,16 @@ import { fileURLToPath } from 'url';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+import dotenv from 'dotenv';
+dotenv.config();
+
 dns.setServers(['8.8.8.8', '8.8.4.4']);
 
-const uri = "mongodb+srv://admin_db_user:Mh0fXpXHaWH7lGT9@ai-mall.d7i1tvj.mongodb.net/?appName=AI-MALL";
+const uri = process.env.MONGODB_ATLAS_URI || process.env.MONGODB_URI;
+if (!uri) {
+  console.error('MONGODB_ATLAS_URI (or MONGODB_URI) is required in environment variables.');
+  process.exit(1);
+}
 
 async function exportAgents() {
   console.log('Connecting to MongoDB...');

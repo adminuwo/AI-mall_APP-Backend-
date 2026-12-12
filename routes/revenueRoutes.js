@@ -2,6 +2,7 @@ import express from 'express';
 import Transaction from '../models/Transaction.js';
 import Agent from '../models/Agents.js';
 import { verifyToken } from '../middleware/authorization.js';
+import { isAdmin, isAdminUser } from '../middleware/isAdmin.js';
 
 const router = express.Router();
 
@@ -58,7 +59,7 @@ router.get('/vendor', verifyToken, async (req, res) => {
 });
 
 // GET /api/revenue/admin (Platform-wide stats)
-router.get('/admin', verifyToken, async (req, res) => {
+router.get('/admin', verifyToken, isAdmin, async (req, res) => {
     try {
         // Strict Admin Check
         // In a real app, middleware should handle this, but checking logic here for safety
@@ -141,7 +142,7 @@ router.get('/transactions', verifyToken, async (req, res) => {
 });
 
 // GET /api/revenue/admin/transactions - Get ALL platform transactions (Admin only)
-router.get('/admin/transactions', verifyToken, async (req, res) => {
+router.get('/admin/transactions', verifyToken, isAdmin, async (req, res) => {
     try {
         // Fetch ALL transactions across the platform
         const transactions = await Transaction.find()
@@ -185,6 +186,14 @@ router.get('/invoice/:id', verifyToken, async (req, res) => {
 
         if (!transaction) {
             return res.status(404).json({ error: 'Transaction not found' });
+        }
+
+        const currentUserId = String(req.user?._id || req.user?.id || '');
+        const buyerId = String(transaction.buyerId?._id || transaction.buyerId || '');
+        const vendorId = String(transaction.vendorId?._id || transaction.vendorId || '');
+
+        if (!isAdminUser(req.user) && currentUserId !== buyerId && currentUserId !== vendorId) {
+            return res.status(403).json({ error: 'Access denied to this invoice' });
         }
 
         // Generate simple HTML invoice (can be replaced with PDF library later)

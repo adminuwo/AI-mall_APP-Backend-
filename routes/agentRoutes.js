@@ -182,6 +182,9 @@ const sanitizeUserForResponse = (user) => {
   delete safeUser.resetPasswordOTPExpires;
   delete safeUser.resetPasswordToken;
   delete safeUser.resetPasswordExpires;
+  delete safeUser.expoPushTokens;
+  delete safeUser.knownDevices;
+  delete safeUser.chatLockPinHash;
   return safeUser;
 };
 
@@ -562,10 +565,16 @@ route.post('/', verifyToken, async (req, res) => {
 });
 
 //own agents
-route.post('/buy/:id', async (req, res) => {
+route.post('/buy/:id', verifyToken, async (req, res) => {
   try {
     const agentId = req.params.id;
-    const { userId } = req.body;
+    const requestedUserId = req.body?.userId;
+
+    if (requestedUserId && !isAdminUser(req.user) && String(requestedUserId) !== String(req.user.id)) {
+      return res.status(403).json({ error: "Access denied: cannot subscribe another user" });
+    }
+
+    const userId = (isAdminUser(req.user) && requestedUserId) ? requestedUserId : req.user.id;
 
     if (!userId) {
       return res.status(400).json({ error: "userId is required" });
@@ -679,9 +688,15 @@ route.post('/buy/:id', async (req, res) => {
 });
 
 //get My agents
-route.post("/get_my_agents", async (req, res) => {
-  const { userId } = req.body
+route.post("/get_my_agents", verifyToken, async (req, res) => {
+  const requestedUserId = req.body?.userId;
   try {
+    if (requestedUserId && !isAdminUser(req.user) && String(requestedUserId) !== String(req.user.id)) {
+      return res.status(403).json({ error: "Access denied" });
+    }
+
+    const userId = (isAdminUser(req.user) && requestedUserId) ? requestedUserId : req.user.id;
+
     if (!mongoose.Types.ObjectId.isValid(userId)) {
       return res.status(400).json({ error: "Invalid user id" });
     }
@@ -690,7 +705,7 @@ route.post("/get_my_agents", async (req, res) => {
 
     const user = await userModel
       .findById(userId)
-      .select('-password -verificationCode -resetPasswordOTP -resetPasswordOTPExpires -resetPasswordToken -resetPasswordExpires')
+      .select('-password -verificationCode -resetPasswordOTP -resetPasswordOTPExpires -resetPasswordToken -resetPasswordExpires -expoPushTokens -knownDevices -chatLockPinHash')
       .lean()
       .maxTimeMS(5000);
 
@@ -1015,12 +1030,66 @@ route.get('/:id', async (req, res) => {
 
 route.put('/:id', verifyToken, async (req, res) => {
   try {
-    const adminEmails = [process.env.ADMIN_EMAIL, 'admin@uwo24.com'].filter(Boolean);
-    const isAdmin = req.user.role?.toLowerCase() === 'admin' ||
-      adminEmails.some(email => req.user.email === email);
+    const isAdmin = isAdminUser(req.user);
 
-    // If Admin is making it Live, automatically Approve it
-    const updateData = { ...req.body };
+    const ownerAllowedFields = [
+      'agentName',
+      'description',
+      'category',
+      'subcategory',
+      'platform',
+      'avatar',
+      'logo',
+      'banner',
+      'url',
+      'playStoreUrl',
+      'appStoreUrl',
+      'vendor',
+      'pricing',
+      'access',
+      'visibility',
+      'prompt',
+      'welcomeMessage',
+      'knowledgeBaseUrl',
+      'website',
+      'email',
+      'phone',
+      'tags',
+      'industry',
+      'version',
+    ];
+    const adminExtraFields = [
+      'status',
+      'reviewStatus',
+      'rejectionReason',
+      'deletionStatus',
+      'isDeleted',
+      'owner',
+      'rating',
+      'usageCount',
+    ];
+
+    const allowedSet = new Set(
+      isAdmin ? [...ownerAllowedFields, ...adminExtraFields] : ownerAllowedFields
+    );
+
+    const updateData = {};
+    for (const [key, value] of Object.entries(req.body || {})) {
+      if (allowedSet.has(key)) {
+        updateData[key] = value;
+      }
+    }
+
+    // Non-admin owners may only set status to 'Inactive' or 'Coming Soon' (never 'Live')
+    // and reviewStatus to 'Draft' or 'Pending Review' (never 'Approved')
+    if (!isAdmin) {
+      if (req.body?.status && ['Inactive', 'Coming Soon', 'inactive'].includes(req.body.status)) {
+        updateData.status = req.body.status;
+      }
+      if (req.body?.reviewStatus && ['Draft', 'Pending Review'].includes(req.body.reviewStatus)) {
+        updateData.reviewStatus = req.body.reviewStatus;
+      }
+    }
     if (updateData.avatar) {
       if (typeof updateData.avatar === 'string' && updateData.avatar.startsWith('data:')) {
         try {

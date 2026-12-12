@@ -1,5 +1,6 @@
 import express from 'express';
 import * as pdfAnalysisService from '../services/pdfAnalysisService.js';
+import { verifyToken } from '../middleware/authorization.js';
 
 const router = express.Router();
 
@@ -8,7 +9,7 @@ const router = express.Router();
  * Body: { query: string }
  * Files: { file: PDF }
  */
-router.post('/analyze', async (req, res) => {
+router.post('/analyze', verifyToken, async (req, res) => {
     try {
         if (!req.files || !req.files.file) {
             return res.status(400).json({ success: false, message: 'No PDF file uploaded' });

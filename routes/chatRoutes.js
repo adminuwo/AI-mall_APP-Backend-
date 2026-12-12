@@ -293,6 +293,7 @@ After completing your response, ALWAYS add a closing tip at the very END. It mus
 CRITICAL:
 - Agent names MUST be copied EXACTLY from the available list. NEVER invent names.
 - Never add this tip if triggering a generate_image or generate_video action.
+- Never add this tip when asking clarifying questions inside <aisa_clarify>...</aisa_clarify>.
 - If your response is ALREADY recommending a specific UWO platform (such as AI Ads, UWO Connect, or AIEducation), do NOT add a conflicting generic pro tip.
 
 ${cachedAgentsList}`;
@@ -317,7 +318,18 @@ MEDIA LIMITATION:
 - Do NOT output {"action": "generate_image"} or {"action": "generate_video"} JSON blocks.
 
 ${isFirstMessage ? '' : PRO_TIP_RULE}`;
-      finalSystemInstruction = `${finalSystemInstruction}${AGENT_LOYALTY_RULE}\n\n${MANDATORY_JSON_RULES}`;
+      const CLARIFYING_QUESTIONS_RULE =
+        systemInstruction && systemInstruction.includes('<aisa_clarify>')
+          ? ''
+          : `
+CLARIFYING QUESTIONS RULE:
+- When the user's message is vague, random, broad, or missing the main topic/goal/details (e.g., "help me write an email", "create a business plan", "mujhe project banana hai", "code likh do", "kuch batao", "help me", or an open-ended request without topic/context) and they have NOT already answered your clarifying questions in prior turns:
+  1) Write 1 short friendly intro line in the user's language/script.
+  2) Immediately output 2-3 short clarifying questions inside <aisa_clarify>{"questions":[{"id":"q1","question":"...","options":["...","...","..."]}]}</aisa_clarify>.
+  3) Do NOT dump a long generic answer yet, and do NOT add a Pro Tip while asking clarifying questions.
+- When the user asks a specific clear question, a simple greeting, or has already answered/skipped clarifying questions, answer directly and thoroughly WITHOUT <aisa_clarify>.
+`;
+      finalSystemInstruction = `${finalSystemInstruction}\n${CLARIFYING_QUESTIONS_RULE}${AGENT_LOYALTY_RULE}\n\n${MANDATORY_JSON_RULES}`;
     }
 
 
@@ -1355,11 +1367,17 @@ router.post('/:sessionId/share', optionalVerifyToken, identifyGuest, async (req,
     let session = await ChatSession.findOne(sessionQuery);
 
     if (session) {
-      if (userId && session.userId && session.userId.toString() !== userId) {
-        return res.status(403).json({ error: 'Access denied' });
-      }
-      if (!userId && guestId && session.guestId && session.guestId !== guestId) {
-        return res.status(403).json({ error: 'Access denied' });
+      if (userId) {
+        if (session.userId && session.userId.toString() !== userId) {
+          return res.status(403).json({ error: 'Access denied' });
+        }
+        if (!session.userId && session.guestId && session.guestId !== req.cookies?.guest_id) {
+          return res.status(403).json({ error: 'Access denied' });
+        }
+      } else {
+        if (session.userId || !guestId || session.guestId !== guestId) {
+          return res.status(403).json({ error: 'Access denied' });
+        }
       }
       const shareId = session.shareId || crypto.randomBytes(8).toString('hex');
       session = await ChatSession.findByIdAndUpdate(
@@ -1552,9 +1570,11 @@ router.post('/:sessionId/message', optionalVerifyToken, identifyGuest, async (re
           if (!canLink) return res.status(403).json({ error: "Access denied" });
         }
       } else if (guest) {
-        if (existingSession.guestId && existingSession.guestId !== guest.guestId) {
+        if (existingSession.userId || existingSession.guestId !== guest.guestId) {
           return res.status(403).json({ error: "Access denied" });
         }
+      } else {
+        return res.status(401).json({ error: "Unauthorized" });
       }
     }
 
@@ -1614,9 +1634,20 @@ router.delete('/:sessionId/message/:messageId', optionalVerifyToken, identifyGue
     if (!session) return res.status(404).json({ error: 'Session not found' });
 
     // Ownership Check
-    if (userId && session.userId && session.userId.toString() !== userId) return res.status(403).json({ error: "Access denied" });
-    if (guestId && session.guestId && session.guestId !== guestId) return res.status(403).json({ error: "Access denied" });
-    if (!userId && !guestId) return res.status(401).json({ error: "Unauthorized" });
+    if (userId) {
+      if (session.userId && session.userId.toString() !== userId) {
+        return res.status(403).json({ error: "Access denied" });
+      }
+      if (!session.userId && session.guestId && session.guestId !== req.cookies?.guest_id) {
+        return res.status(403).json({ error: "Access denied" });
+      }
+    } else if (guestId) {
+      if (session.userId || session.guestId !== guestId) {
+        return res.status(403).json({ error: "Access denied" });
+      }
+    } else {
+      return res.status(401).json({ error: "Unauthorized" });
+    }
 
     const msgIndex = session.messages.findIndex(m => m.id === messageId);
     if (msgIndex === -1) return res.status(404).json({ error: 'Message not found' });
@@ -1772,7 +1803,10 @@ router.delete('/:sessionId', optionalVerifyToken, identifyGuest, async (req, res
     else return res.status(401).json({ error: "Unauthorized" });
 
     const existing = await ChatSession.findOne(query);
-    if (existing?.isLocked) {
+    if (!existing) {
+      return res.status(404).json({ error: 'Session not found or access denied' });
+    }
+    if (existing.isLocked) {
       return res.status(403).json({
         error: 'This chat is locked. Unlock it with your 4-digit PIN before deleting.',
       });

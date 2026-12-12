@@ -2,6 +2,7 @@ import express from "express"
 import sharp from "sharp"
 import userModel from "../models/User.js"
 import { verifyToken } from "../middleware/authorization.js"
+import { isAdmin } from "../middleware/isAdmin.js"
 import Transaction from "../models/Transaction.js"
 import Agent from "../models/Agents.js"
 import { sendAccountDeletedEmail } from "../utils/Email.js"
@@ -9,11 +10,13 @@ import { upload, uploadToCloudinary } from "../services/cloudinary.service.js"
 
 const route = express.Router()
 
+const USER_SAFE_SELECT = '-password -verificationCode -resetPasswordOTP -resetPasswordOTPExpires -resetPasswordToken -resetPasswordExpires -expoPushTokens -knownDevices -chatLockPinHash';
+
 route.get("/", verifyToken, async (req, res) => {
     try {
 
         const userId = req.user.id
-        const user = await userModel.findById(userId)
+        const user = await userModel.findById(userId).select(USER_SAFE_SELECT)
         res.status(200).json(user)
     } catch (error) {
         res.status(500).json({ msg: "Something went wrong" })
@@ -161,7 +164,7 @@ route.post("/upload", verifyToken, upload.single('file'), async (req, res) => {
 route.get("/profile", verifyToken, async (req, res) => {
     try {
         const userId = req.user.id;
-        const user = await userModel.findById(userId).select('-password');
+        const user = await userModel.findById(userId).select(USER_SAFE_SELECT);
         res.status(200).json(user);
     } catch (error) {
         res.status(500).json({ msg: "Something went wrong" });
@@ -195,7 +198,8 @@ route.put("/profile", verifyToken, async (req, res) => {
         }
 
         await user.save();
-        res.status(200).json(user);
+        const safeUser = await userModel.findById(userId).select(USER_SAFE_SELECT);
+        res.status(200).json(safeUser);
     } catch (error) {
         console.log(error);
         res.status(500).json({ msg: "Something went wrong" });
@@ -236,7 +240,7 @@ route.post("/avatar", verifyToken, async (req, res) => {
             req.user.id,
             { avatar: avatarUrl },
             { new: true }
-        ).select('-password');
+        ).select(USER_SAFE_SELECT);
 
         if (!user) return res.status(404).json({ error: "User not found" });
 
@@ -260,7 +264,7 @@ route.put("/", verifyToken, async (req, res) => {
             userId,
             { name },
             { new: true } // Return the updated document
-        );
+        ).select(USER_SAFE_SELECT);
 
         res.status(200).json(updatedUser);
     } catch (error) {
@@ -270,7 +274,7 @@ route.put("/", verifyToken, async (req, res) => {
 })
 
 // GET /api/user/all - Admin only, fetch all users with details
-route.get("/all", verifyToken, async (req, res) => {
+route.get("/all", verifyToken, isAdmin, async (req, res) => {
     try {
         // Simple admin check (in production use middleware)
         // Assuming verifyToken attaches user info but maybe not role? 
@@ -340,7 +344,7 @@ route.get("/all", verifyToken, async (req, res) => {
 });
 
 // PUT /api/user/:id/block - Admin only, block/unblock user
-route.put("/:id/block", verifyToken, async (req, res) => {
+route.put("/:id/block", verifyToken, isAdmin, async (req, res) => {
     try {
         const userId = req.params.id;
         const { isBlocked } = req.body; // Expect boolean or toggle if not provided? Best to be explicit.
@@ -396,7 +400,7 @@ route.delete("/me", verifyToken, async (req, res) => {
 });
 
 // DELETE /api/user/:id - Admin only, delete user
-route.delete("/:id", verifyToken, async (req, res) => {
+route.delete("/:id", verifyToken, isAdmin, async (req, res) => {
     try {
         const userId = req.params.id;
 
@@ -428,7 +432,7 @@ route.delete("/:id", verifyToken, async (req, res) => {
 });
 
 // GET /api/user/admins - Admin only, fetch all admins with stats
-route.get("/admins", verifyToken, async (req, res) => {
+route.get("/admins", verifyToken, isAdmin, async (req, res) => {
     try {
         const admins = await userModel.find({ role: 'admin' }).select('-password');
 

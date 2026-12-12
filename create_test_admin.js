@@ -3,12 +3,18 @@ import bcrypt from 'bcryptjs';
 import dotenv from 'dotenv';
 dotenv.config();
 
-const MONGO_URI = 'mongodb+srv://gurumukhahuja3_db_user:I264cAAGxgT9YcQR@cluster0.selr4is.mongodb.net/AI_MALL';
+const MONGO_URI = process.env.MONGODB_ATLAS_URI || process.env.MONGODB_URI;
+const ADMIN_PASSWORD = process.env.ADMIN_INITIAL_PASSWORD;
+
+if (!MONGO_URI || !ADMIN_PASSWORD) {
+    console.error('MONGODB_ATLAS_URI (or MONGODB_URI) and ADMIN_INITIAL_PASSWORD are required in environment variables.');
+    process.exit(1);
+}
 
 async function run() {
     try {
         await mongoose.connect(MONGO_URI);
-        const hashedPassword = await bcrypt.hash('admin123', 10);
+        const hashedPassword = await bcrypt.hash(ADMIN_PASSWORD, 10);
         const result = await mongoose.connection.db.collection('users').updateOne(
             { email: 'test_admin@example.com' },
             {

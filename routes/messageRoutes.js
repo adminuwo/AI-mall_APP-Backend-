@@ -5,8 +5,17 @@ import Agent from '../models/Agents.js';
 import Report from '../models/Report.js';
 import ReportMessage from '../models/ReportMessage.js';
 import { sendVendorContactEmail } from '../services/emailService.js';
-import { verifyToken } from '../middleware/authorization.js';
+import { verifyToken, optionalVerifyToken } from '../middleware/authorization.js';
+import { isAdminUser } from '../middleware/isAdmin.js';
 import rateLimit from 'express-rate-limit';
+
+const escapeHtml = (str) =>
+    String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
 
 const router = express.Router();
 
@@ -20,9 +29,11 @@ const contactLimiter = rateLimit({
 });
 
 // POST /api/messages/contact-vendor - Submit new message from user
-router.post('/contact-vendor', contactLimiter, async (req, res) => {
+router.post('/contact-vendor', contactLimiter, optionalVerifyToken, async (req, res) => {
     try {
-        const { agentId, vendorId, userName, userEmail, subject, message, userId, senderType } = req.body;
+        const { agentId, vendorId, userName, userEmail, subject, message, senderType } = req.body;
+        const verifiedUserId = req.user?.id || null;
+        const verifiedSenderType = senderType === 'Admin' && isAdminUser(req.user) ? 'Admin' : 'User';
 
         // Validate required fields (agentId OR vendorId must be present)
         if ((!agentId && !vendorId) || !userName || !userEmail || !subject || !message) {
@@ -71,7 +82,7 @@ router.post('/contact-vendor', contactLimiter, async (req, res) => {
 
         // Create message record
         const vendorMessage = new VendorMessage({
-            userId: userId || null,
+            userId: verifiedUserId,
             vendorId: recipientVendor._id,
             agentId: finalAgentId || null,
             userName: userName.trim(),
@@ -81,13 +92,13 @@ router.post('/contact-vendor', contactLimiter, async (req, res) => {
             agentName: finalAgentName,
             vendorEmail: recipientVendor.email,
             status: 'New',
-            senderType: senderType || 'User'
+            senderType: verifiedSenderType
         });
 
         await vendorMessage.save();
 
         // --- NEW: Link to Vendor Admin Support (Signals) ---
-        if (senderType === 'Admin') {
+        if (verifiedSenderType === 'Admin') {
             try {
                 // Check if there's already an open AdminSupport report for this vendor
                 let report = await Report.findOne({
@@ -252,7 +263,7 @@ router.post('/send-to-user', verifyToken, async (req, res) => {
 });
 
 // GET /api/messages/history - Fetch conversation history between user and vendor
-router.get('/history', async (req, res) => {
+router.get('/history', verifyToken, async (req, res) => {
     try {
         const { userId, vendorId, agentId } = req.query;
 
@@ -260,6 +271,18 @@ router.get('/history', async (req, res) => {
             return res.status(400).json({
                 success: false,
                 message: 'UserId and VendorId are required'
+            });
+        }
+
+        const currentUserId = String(req.user.id);
+        if (
+            !isAdminUser(req.user) &&
+            currentUserId !== String(userId) &&
+            currentUserId !== String(vendorId)
+        ) {
+            return res.status(403).json({
+                success: false,
+                message: 'Access denied'
             });
         }
 
@@ -285,9 +308,16 @@ router.get('/history', async (req, res) => {
 });
 
 // GET /api/messages/user/:userId - Fetch all messages for a specific user (User Inbox)
-router.get('/user/:userId', async (req, res) => {
+router.get('/user/:userId', verifyToken, async (req, res) => {
     try {
         const { userId } = req.params;
+
+        if (!isAdminUser(req.user) && String(req.user.id) !== String(userId)) {
+            return res.status(403).json({
+                success: false,
+                message: 'Access denied'
+            });
+        }
 
         const messages = await VendorMessage.find({ userId })
             .sort({ updatedAt: -1 })
@@ -308,9 +338,16 @@ router.get('/user/:userId', async (req, res) => {
 });
 
 // GET /api/messages/vendor/:vendorId - Fetch all messages for vendor
-router.get('/vendor/:vendorId', async (req, res) => {
+router.get('/vendor/:vendorId', verifyToken, async (req, res) => {
     try {
         const { vendorId } = req.params;
+
+        if (!isAdminUser(req.user) && String(req.user.id) !== String(vendorId)) {
+            return res.status(403).json({
+                success: false,
+                message: 'Access denied'
+            });
+        }
         const { status, agentId, page = 1, limit = 50 } = req.query;
 
         // Build query
@@ -358,7 +395,7 @@ router.get('/vendor/:vendorId', async (req, res) => {
 });
 
 // PATCH /api/messages/:messageId/status - Update message status
-router.patch('/:messageId/status', async (req, res) => {
+router.patch('/:messageId/status', verifyToken, async (req, res) => {
     try {
         const { messageId } = req.params;
         const { status } = req.body;
@@ -370,18 +407,28 @@ router.patch('/:messageId/status', async (req, res) => {
             });
         }
 
-        const message = await VendorMessage.findByIdAndUpdate(
-            messageId,
-            { status },
-            { new: true }
-        );
-
-        if (!message) {
+        const existingMessage = await VendorMessage.findById(messageId);
+        if (!existingMessage) {
             return res.status(404).json({
                 success: false,
                 message: 'Message not found'
             });
         }
+
+        const currentUserId = String(req.user.id);
+        if (
+            !isAdminUser(req.user) &&
+            String(existingMessage.vendorId || '') !== currentUserId &&
+            String(existingMessage.userId || '') !== currentUserId
+        ) {
+            return res.status(403).json({
+                success: false,
+                message: 'Access denied'
+            });
+        }
+
+        existingMessage.status = status;
+        const message = await existingMessage.save();
 
         res.json({
             success: true,
@@ -399,19 +446,40 @@ router.patch('/:messageId/status', async (req, res) => {
 });
 
 // POST /api/messages/send-reply - Send reply from vendor to user
-router.post('/send-reply', async (req, res) => {
+router.post('/send-reply', verifyToken, async (req, res) => {
     try {
-        const { messageId, userEmail, userName, vendorName, agentName, originalSubject, originalMessage, replyMessage } = req.body;
+        const { messageId, vendorName, agentName, originalSubject, originalMessage, replyMessage } = req.body;
 
-        if (!userEmail || !replyMessage) {
+        if (!messageId || !replyMessage) {
             return res.status(400).json({
                 success: false,
-                message: 'User email and reply message are required'
+                message: 'Message ID and reply message are required'
             });
         }
 
-        // Find original message
+        // Find original message and enforce ownership so this cannot be abused as an open email relay
         const originalMsg = await VendorMessage.findById(messageId);
+        if (!originalMsg) {
+            return res.status(404).json({
+                success: false,
+                message: 'Original message not found'
+            });
+        }
+
+        if (!isAdminUser(req.user) && String(originalMsg.vendorId || '') !== String(req.user.id)) {
+            return res.status(403).json({
+                success: false,
+                message: 'Access denied'
+            });
+        }
+
+        const targetUserEmail = originalMsg.userEmail;
+        const safeUserName = escapeHtml(originalMsg.userName || 'User');
+        const safeVendorName = escapeHtml(vendorName || req.user.name || 'Vendor');
+        const safeAgentName = escapeHtml(originalMsg.agentName || agentName || 'AI-MALL');
+        const safeOriginalSubject = originalMsg.subject || originalSubject || 'Support Inquiry';
+        const safeOriginalMessage = escapeHtml(originalMsg.message || originalMessage || '');
+        const safeReplyMessage = escapeHtml(replyMessage);
 
         let emailSent = false;
 
@@ -429,8 +497,8 @@ router.post('/send-reply', async (req, res) => {
 
                 const mailOptions = {
                     from: process.env.EMAIL_USER,
-                    to: userEmail,
-                    subject: `RE: ${originalSubject}`,
+                    to: targetUserEmail,
+                    subject: `RE: ${safeOriginalSubject}`,
                     html: `
                         <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e0e0e0; border-radius: 10px;">
                             <div style="background: linear-gradient(135deg, #8b5cf6 0%, #d946ef 100%); padding: 20px; border-radius: 10px 10px 0 0; text-align: center;">
@@ -438,15 +506,15 @@ router.post('/send-reply', async (req, res) => {
                                 <p style="color: #f0f0f0; margin: 5px 0 0 0;">Vendor Response</p>
                             </div>
                             <div style="padding: 30px; background: #f9fafb;">
-                                <h2 style="color: #1e293b; margin-top: 0;">Hello ${userName},</h2>
-                                <p style="color: #475569; margin-bottom: 20px;">${vendorName} has responded to your inquiry about <strong>${agentName}</strong>.</p>
+                                <h2 style="color: #1e293b; margin-top: 0;">Hello ${safeUserName},</h2>
+                                <p style="color: #475569; margin-bottom: 20px;">${safeVendorName} has responded to your inquiry about <strong>${safeAgentName}</strong>.</p>
                                 <div style="background: white; padding: 20px; border-radius: 8px; margin-bottom: 20px; box-shadow: 0 1px 3px rgba(0,0,0,0.1);">
                                     <h3 style="color: #1e293b; margin-top: 0;">Vendor's Response:</h3>
-                                    <p style="color: #1e293b; line-height: 1.6; white-space: pre-wrap;">${replyMessage}</p>
+                                    <p style="color: #1e293b; line-height: 1.6; white-space: pre-wrap;">${safeReplyMessage}</p>
                                 </div>
                                 <div style="background: #e0e7ff; padding: 15px; border-radius: 8px; border-left: 4px solid #8b5cf6;">
                                     <p style="margin: 0; color: #3730a3; font-size: 14px;"><strong>Your Original Message:</strong></p>
-                                    <p style="margin: 10px 0 0 0; color: #475569;">${originalMessage}</p>
+                                    <p style="margin: 10px 0 0 0; color: #475569;">${safeOriginalMessage}</p>
                                 </div>
                             </div>
                             <div style="background: #f1f5f9; padding: 15px; border-radius: 0 0 10px 10px; text-align: center; color: #64748b; font-size: 12px;">
@@ -506,7 +574,7 @@ router.post('/send-reply', async (req, res) => {
 });
 
 // DELETE /api/messages/clear-history - Clear conversation history
-router.delete('/clear-history', async (req, res) => {
+router.delete('/clear-history', verifyToken, async (req, res) => {
     try {
         const { userId, vendorId, agentId } = req.query;
 
@@ -514,6 +582,18 @@ router.delete('/clear-history', async (req, res) => {
             return res.status(400).json({
                 success: false,
                 message: 'UserId and VendorId are required'
+            });
+        }
+
+        const currentUserId = String(req.user.id);
+        if (
+            !isAdminUser(req.user) &&
+            currentUserId !== String(userId) &&
+            currentUserId !== String(vendorId)
+        ) {
+            return res.status(403).json({
+                success: false,
+                message: 'Access denied'
             });
         }
 
@@ -538,12 +618,22 @@ router.delete('/clear-history', async (req, res) => {
 });
 
 // GET /api/messages/:id - Fetch single message details
-router.get('/:id', async (req, res) => {
+router.get('/:id', verifyToken, async (req, res) => {
     try {
         const message = await VendorMessage.findById(req.params.id);
         if (!message) {
             return res.status(404).json({ success: false, message: 'Message not found' });
         }
+
+        const currentUserId = String(req.user.id);
+        if (
+            !isAdminUser(req.user) &&
+            String(message.vendorId || '') !== currentUserId &&
+            String(message.userId || '') !== currentUserId
+        ) {
+            return res.status(403).json({ success: false, message: 'Access denied' });
+        }
+
         res.json({ success: true, data: message });
     } catch (error) {
         console.error('Fetch message error:', error);

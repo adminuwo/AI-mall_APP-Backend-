@@ -3,7 +3,8 @@ import mongoose from 'mongoose';
 import Feedback from '../models/Feedback.js';
 import User from '../models/User.js';
 import ChatSession from '../models/ChatSession.js';
-import { optionalVerifyToken } from '../middleware/authorization.js';
+import { verifyToken, optionalVerifyToken } from '../middleware/authorization.js';
+import { isAdmin } from '../middleware/isAdmin.js';
 import { sendFeedbackEmail } from '../utils/Email.js';
 
 const router = express.Router();
@@ -46,7 +47,10 @@ router.post('/', optionalVerifyToken, async (req, res) => {
         let resolvedPrompt = prompt || '';
         let resolvedResponse = responseText || '';
         if ((!resolvedPrompt || !resolvedResponse) && sessionId && sessionId !== 'chat-local') {
-            const session = await ChatSession.findOne({ sessionId }).select('messages');
+            const sessionQuery = validUserId
+                ? { sessionId, userId: validUserId }
+                : { sessionId, userId: null };
+            const session = await ChatSession.findOne(sessionQuery).select('messages');
             if (session?.messages?.length) {
                 const idx = session.messages.findIndex(
                     (m) => m.id === messageId || m._id?.toString() === messageId
@@ -105,7 +109,7 @@ router.post('/', optionalVerifyToken, async (req, res) => {
 });
 
 // GET /api/feedback (Admin only)
-router.get('/', async (req, res) => {
+router.get('/', verifyToken, isAdmin, async (req, res) => {
     try {
         const feedbacks = await Feedback.find().sort({ timestamp: -1 }).limit(50);
         res.json(feedbacks);

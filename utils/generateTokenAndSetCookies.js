@@ -2,10 +2,13 @@ import jwt from "jsonwebtoken";
 
 export default function generateTokenAndSetCookies(res, id, email, name, role) {
   try {
-    const sceret = process.env.JWT_SECRET || 'fallback_secret'
+    const secret = process.env.JWT_SECRET;
+    if (!secret || secret === 'fallback_secret') {
+      throw new Error('JWT_SECRET environment variable must be configured securely');
+    }
     const tokenEx = (process.env.TOKEN_EX || '7d').trim()
     console.log(`[JWT DEBUG] Signing token for ${email} with expiry ${tokenEx}`);
-    const token = jwt.sign({ id, email, name, role }, sceret, { expiresIn: tokenEx })
+    const token = jwt.sign({ id, email, name, role }, secret, { expiresIn: tokenEx })
     // Calculate maxAge in MS (Fallback to 7d)
     let maxAgeMS = 7 * 24 * 60 * 60 * 1000;
     if (tokenEx.endsWith('d')) {

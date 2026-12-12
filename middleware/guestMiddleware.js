@@ -12,24 +12,13 @@ export const identifyGuest = async (req, res, next) => {
     try {
         let guest;
 
-        // 1. Check by guestId cookie
+        // 1. Only trust server-issued HttpOnly guest_id cookie for session lookup
+        // Do NOT look up existing guest sessions by spoofable x-device-fingerprint headers or shared IPs
         if (guestId && guestId !== 'undefined' && guestId !== 'null') {
             guest = await Guest.findOne({ guestId });
         }
 
-        // 2. Fallback to fingerprint
-        if (!guest && fingerprint) {
-            guest = await Guest.findOne({ fingerprint });
-            if (guest) guestId = guest.guestId;
-        }
-
-        // 3. Fallback to IP
-        if (!guest && ip) {
-            guest = await Guest.findOne({ ip });
-            if (guest) guestId = guest.guestId;
-        }
-
-        // 4. Create new guest if none found
+        // 2. Create new guest if no valid guest_id cookie matched
         if (!guest) {
             guestId = `guest_${uuidv4()}`;
             guest = new Guest({
@@ -40,7 +29,7 @@ export const identifyGuest = async (req, res, next) => {
             });
             await guest.save();
         } else {
-            // Update fingerprint/IP if changed
+            // Update metadata on existing cookie-bound guest
             let updated = false;
             if (fingerprint && guest.fingerprint !== fingerprint) {
                 guest.fingerprint = fingerprint;
@@ -56,8 +45,8 @@ export const identifyGuest = async (req, res, next) => {
         // Set HttpOnly cookie
         res.cookie('guest_id', guestId, {
             httpOnly: true,
-            secure: true, // Always secure for HttpOnly cookies in modern browsers
-            sameSite: 'none', // Needed for cross-origin if frontend/backend are on different domains
+            secure: process.env.NODE_ENV === 'production',
+            sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
             maxAge: 365 * 24 * 60 * 60 * 1000 // 1 year
         });
 

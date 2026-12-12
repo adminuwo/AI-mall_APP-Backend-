@@ -93,6 +93,12 @@ router.post("/login", async (req, res) => {
       });
     }
 
+    if (user.isBlocked) {
+      return res.status(403).json({
+        error: "Your account has been blocked. Please contact support.",
+      });
+    }
+
     // Compare hashed password
     const isCorrect = await bcrypt.compare(password, user.password);
     if (!isCorrect) {
@@ -117,8 +123,8 @@ router.post("/login", async (req, res) => {
     });
 
   } catch (err) {
-    console.error("Login Error:", err);
-    res.status(500).json({ error: "Server error during login", details: err.message, stack: err.stack });
+    console.error("Login Error:", err.message);
+    res.status(500).json({ error: "Server error during login" });
   }
 });
 
@@ -338,8 +344,13 @@ router.post("/google", async (req, res) => {
         isVerified: true,
         password: Buffer.from(crypto.randomBytes(16)).toString('hex'), // Random password for Google signup
       });
-    } else if (picture && (!user.avatar || user.avatar === '/User.jpeg')) {
-      user.avatar = picture;
+    } else {
+      if (user.isBlocked) {
+        return res.status(403).json({ error: "Your account has been blocked. Please contact support." });
+      }
+      if (picture && (!user.avatar || user.avatar === '/User.jpeg')) {
+        user.avatar = picture;
+      }
     }
 
     const authToken = generateTokenAndSetCookies(res, user._id, user.email, user.name, user.role);
@@ -378,13 +389,13 @@ router.post("/google", async (req, res) => {
 // Important for Persistence: Frontend calls this on app load to check if user is still logged in
 router.get("/me", verifyToken, async (req, res) => {
   try {
-    const user = await UserModel.findById(req.user.id).select("-password");
+    const user = await UserModel.findById(req.user.id).select("-password -verificationCode -resetPasswordOTP -resetPasswordOTPExpires -resetPasswordToken -resetPasswordExpires -expoPushTokens -chatLockPinHash");
     if (!user) {
       return res.status(404).json({ error: "User not found" });
     }
     await recordDeviceAndNotify(user, req, { onlyIfNewDevice: true });
     await touchActiveDevice(user, req);
-    res.status(200).json(user);
+    res.status(200).json(user.toJSON());
   } catch (err) {
     console.error("Session Verification Error:", err);
     res.status(500).json({ error: "Server error during session verification" });
